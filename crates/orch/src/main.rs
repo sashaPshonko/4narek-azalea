@@ -473,6 +473,7 @@ async fn main() -> Result<()> {
         parked: std::collections::HashSet::new(),
         desk: desk::Desk::load(&farm_root),
     }));
+    desk::spawn_trigger_watcher(state.clone(), farm_root.clone());
 
     tokio::spawn(go_ws_loop(state.clone(), go_tx.clone(), go_rx, ws_url));
 

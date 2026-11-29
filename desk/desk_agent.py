@@ -63,6 +63,32 @@ def anydesk_id(wait=20):
         time.sleep(1)
 
 
+def main_window_open():
+    """Видимое главное окно AnyDesk (~1200x800). Одного трей-процесса мало: без открытого окна
+    AnyDesk не показывает запрос и требует пароль."""
+    r = subprocess.run(["runuser", "-u", MC_USER, "--", "env", f"DISPLAY={DISPLAY}",
+                        "xdotool", "search", "--onlyvisible", "--name", "^AnyDesk$"],
+                       capture_output=True, text=True, timeout=10)
+    for w in r.stdout.split():
+        g = subprocess.run(["runuser", "-u", MC_USER, "--", "env", f"DISPLAY={DISPLAY}",
+                            "xdotool", "getwindowgeometry", w], capture_output=True, text=True, timeout=10).stdout
+        m = re.search(r"Geometry: (\d+)x(\d+)", g)
+        if m and int(m.group(1)) >= 900 and int(m.group(2)) >= 600:
+            return True
+    return False
+
+
+def ensure_frontend():
+    """Окно AnyDesk должно быть открыто, иначе проверяющему придёт запрос пароля вместо подтверждения."""
+    for _ in range(3):
+        if main_window_open():
+            return
+        subprocess.Popen(["runuser", "-u", MC_USER, "--", "env", f"DISPLAY={DISPLAY}", "anydesk"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        log("anydesk: открываю главное окно")
+        time.sleep(6)
+
+
 def set_access(value):
     """Меняет interactive_access в system.conf и перечитывает конфиг сервисом."""
     try:
@@ -76,6 +102,8 @@ def set_access(value):
         open(ANYDESK_CONF, "w").write("\n".join(lines) + "\n")
         subprocess.run(["systemctl", "restart", "anydesk"], timeout=30)
         log(f"anydesk interactive_access={value}")
+        anydesk_id()  # дождаться, пока сервис поднимется
+        ensure_frontend()
     except Exception as e:
         log(f"set_access: {e}")
 
@@ -103,6 +131,32 @@ def reset(reason):
     set_access(ACCESS_DENY)
 
 
+def click_accept():
+    """Нажимает Accept в окне входящего запроса AnyDesk (окно ~673x509, кнопка слева внизу)."""
+    env = {**os.environ, "DISPLAY": DISPLAY, "XAUTHORITY": f"/home/{MC_USER}/.Xauthority"}
+    def run(*a):
+        return subprocess.run(["runuser", "-u", MC_USER, "--", "env", f"DISPLAY={DISPLAY}", *a],
+                              capture_output=True, text=True, timeout=10).stdout
+    for attempt in range(1, 6):
+        time.sleep(1.0)
+        wid = ""
+        for w in run("xdotool", "search", "--name", "^AnyDesk$").split():
+            g = run("xdotool", "getwindowgeometry", w)
+            m = re.search(r"Position: (\d+),(\d+).*Geometry: (\d+)x(\d+)", g, re.S)
+            if m and 560 <= int(m.group(3)) <= 800 and 420 <= int(m.group(4)) <= 620:
+                wid, x, y, wd, ht = w, int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        if not wid:
+            continue
+        cx, cy = x + int(wd * 0.11), y + int(ht * 0.80)
+        run("xdotool", "mousemove", str(cx), str(cy), "click", "1")
+        log(f"accept: клик ({cx},{cy}) окно {wid} попытка {attempt}")
+        time.sleep(2.5)
+        if S["connected"]:
+            return True
+    log("accept: окно запроса не нашёл / не принялось")
+    return False
+
+
 _trace_pos = 0
 
 
@@ -122,15 +176,20 @@ def watch_trace():
         _trace_pos = f.tell()
     for line in chunk.splitlines():
         low = line.lower()
-        if "incoming" in low or "accepted" in low or "session" in low:
-            log(f"trace: {line[-200:]}")
+        if "app.session" in low or "anynet.connection_mgr" in low:
+            log(f"trace: {line[-160:]}")
+        with lock:
+            idle = S["state"] == "idle"
+        if "send route info for the accept window" in low and not idle:
+            threading.Thread(target=click_accept, daemon=True).start()
         with lock:
             if S["state"] == "idle":
                 continue
-            if re.search(r"(session (was )?(started|accepted)|accepting|is now connected|incoming session.*accepted)", low):
+            # принят локально (мы нажали Accept) — проверяющий в сессии
+            if "entering processing loop" in low:
                 S["connected"] = True
                 S["was_connected"] = True
-            if re.search(r"(session (was )?(closed|ended|stopped)|disconnected|session finished)", low):
+            if re.search(r"(session (was )?(closed|ended|terminated|finished)|processing done)", low):
                 S["connected"] = False
 
 
@@ -198,6 +257,7 @@ class H(BaseHTTPRequestHandler):
                 S.update(state="reserved", username=str(b.get("username", "")), since=time.time(),
                          connected=False, was_connected=False)
             set_access(ACCESS_ALLOW)
+            ensure_frontend()
             return self._send(200, {"ok": True, "anydesk": anydesk_id()})
         if self.path == "/join":
             with lock:

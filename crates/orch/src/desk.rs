@@ -123,16 +123,42 @@ async fn http_json(cfg: &DeskCfg, method: &str, path: &str, body: Option<Value>)
 
 /// Бот получил вызов на проверку: запускаем передачу управления (в фоне, не блокирует разбор сообщений).
 pub fn on_staff_check(state: Arc<Mutex<OrchState>>, username: String) {
+    start(state, username, true);
+}
+
+fn start(state: Arc<Mutex<OrchState>>, username: String, say: bool) {
     tokio::spawn(async move {
         let desk = { state.lock().await.desk.clone() };
         let Some(desk) = desk else { return };
-        if let Err(e) = run_session(state, desk, username.clone()).await {
+        if let Err(e) = run_session(state, desk, username.clone(), say).await {
             warn!("desk {username}: {e:#}");
         }
     });
 }
 
-async fn run_session(state: Arc<Mutex<OrchState>>, desk: Arc<Desk>, username: String) -> Result<()> {
+/// Ручной запуск для проверки цепочки: файл `desk-trigger` в корне фермы с ником бота этого оркестратора
+/// (`ник` или `ник nosay` — без реплики с AnyDesk-ID в чат). Файл удаляется сразу после прочтения.
+pub fn spawn_trigger_watcher(state: Arc<Mutex<OrchState>>, farm_root: std::path::PathBuf) {
+    tokio::spawn(async move {
+        let path = farm_root.join("desk-trigger");
+        loop {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let Ok(raw) = std::fs::read_to_string(&path) else { continue };
+            let mut it = raw.split_whitespace();
+            let Some(nick) = it.next().map(str::to_string) else { continue };
+            let say = it.next() != Some("nosay");
+            let mine = { state.lock().await.bots.contains_key(&nick) };
+            if !mine {
+                continue; // ник чужой анархии — файл заберёт другой оркестратор
+            }
+            let _ = std::fs::remove_file(&path);
+            info!("desk-trigger: {nick} (say={say})");
+            start(state.clone(), nick, say);
+        }
+    });
+}
+
+async fn run_session(state: Arc<Mutex<OrchState>>, desk: Arc<Desk>, username: String, say: bool) -> Result<()> {
     {
         let mut a = desk.active.lock().await;
         if let Some(who) = a.as_ref() {
@@ -141,7 +167,7 @@ async fn run_session(state: Arc<Mutex<OrchState>>, desk: Arc<Desk>, username: St
         }
         *a = Some(username.clone());
     }
-    let res = session_inner(&state, &desk, &username).await;
+    let res = session_inner(&state, &desk, &username, say).await;
     // что бы ни случилось — отпускаем desk и возвращаем бота в работу
     {
         let mut g = state.lock().await;
@@ -156,7 +182,7 @@ async fn run_session(state: Arc<Mutex<OrchState>>, desk: Arc<Desk>, username: St
     res
 }
 
-async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username: &str) -> Result<()> {
+async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username: &str, say: bool) -> Result<()> {
     let cfg = &desk.cfg;
     // данные бота и порт
     let (password, proxy, idx) = {
@@ -180,7 +206,7 @@ async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username
     info!("desk {username}: резерв ok, AnyDesk {anydesk}");
 
     // 2. бот называет ID в чате и ждёт
-    if !anydesk.is_empty() {
+    if say && !anydesk.is_empty() {
         crate::send_cmd_to(state, username, &OrchCmd::Say { text: anydesk.clone() }).await.ok();
     }
     tokio::time::sleep(Duration::from_secs(cfg.say_delay_s)).await;
