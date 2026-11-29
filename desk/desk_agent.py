@@ -87,8 +87,10 @@ def anydesk_id(wait=20):
             out = subprocess.run(["anydesk", "--get-id"], capture_output=True, text=True, timeout=10).stdout.strip()
         except Exception:
             out = ""
-        if out.isdigit() or time.time() >= end:
-            return out if out.isdigit() else ""
+        # после сброса идентичности AnyDesk сначала отвечает «0» — настоящий ID это 9–10 цифр
+        ok = out.isdigit() and len(out) >= 8
+        if ok or time.time() >= end:
+            return out if ok else ""
         time.sleep(1)
 
 
