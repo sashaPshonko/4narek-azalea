@@ -37,14 +37,22 @@ const SLOT_RELOAD_MAIN: usize = 50;
 
 // подтверждение покупки — как slotGlass в 4narek-old
 const SLOT_GLASS: usize = 0;
-const SELL_INTERVAL: Duration = Duration::from_secs(55);
+/// Интервал продажи по времени, с. Env `SELL_INTERVAL_SEC` (например 40) включает ещё и продажу по таймеру из цикла просмотра АХ,
+/// а не только при заходе в хранилище; без переменной интервал 55 с и поведение прежнее.
+fn sell_interval_secs() -> u64 {
+    static V: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("SELL_INTERVAL_SEC").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(55))
+}
+fn sell_timer_mode() -> bool {
+    std::env::var("SELL_INTERVAL_SEC").is_ok()
+}
 const SELL_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 /// Пора ли продавать по времени: с последней продажи прошло не меньше SELL_INTERVAL. Проверяется не по таймеру в
 /// цикле, а при заходе в хранилище: заход раз в 60 с задаёт ровный ритм обновления, а регулярная продажа
 /// (она же антиафк) пристраивается к нему и не сбивает его.
 fn sell_due(since_last_sell: Duration) -> bool {
-    since_last_sell >= SELL_INTERVAL
+    since_last_sell >= Duration::from_secs(sell_interval_secs())
 }
 async fn run_sell(
     bot: &Client,
@@ -165,7 +173,7 @@ pub async fn run_loop(
             // storage пропускается, а want_sell ещё заблокирован, и бот
             // делает buy/reload-клики в окне хранилища.
             let sell_starving = state.lock().need_sell
-                && last_sell.elapsed() > SELL_INTERVAL + Duration::from_secs(30)
+                && last_sell.elapsed() > Duration::from_secs(sell_interval_secs() + 30)
                 && Instant::now() >= sell_blocked_until
                 && !reset_blocks_sale;
 
@@ -240,6 +248,10 @@ pub async fn run_loop(
             // Поэтому при очистке витрины этот блок её не прерывает.
             // ============================================================
 
+            // режим SELL_INTERVAL_SEC: продажа по таймеру прямо из просмотра АХ (не ждём захода в хранилище)
+            if sell_timer_mode() && sell_due(last_sell.elapsed()) && !reset_blocks_sale {
+                state.lock().need_sell = true;
+            }
             let want_sell = state.lock().need_sell
                 && Instant::now() >= sell_blocked_until
                 && !reset_blocks_sale;

@@ -220,7 +220,9 @@ pub async fn sell_pass(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState>
             }
             delay::rnd("BASE_DELAY").await;
             pre_sell_pause().await;
+            gate_ah_sell(bot).await;
             cmd::say(bot, format!("/ah sell {price_i}"));
+            mark_ah_sell();
 
             let mut ack = wait_sell_ack(
                 state,
@@ -925,4 +927,33 @@ async fn pre_sell_pause() {
     }
     let ms = lo + rand::random::<u64>() % (hi.max(lo) - lo + 1);
     crate::pause::sleep(Duration::from_millis(ms)).await;
+}
+
+/// Время последней команды `/ah sell` (процесс = один бот).
+static LAST_AH_SELL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+fn mark_ah_sell() {
+    if let Ok(mut g) = LAST_AH_SELL.lock() {
+        *g = Some(std::time::Instant::now());
+    }
+}
+
+/// Env `SELL_MIN_GAP_SEC` (например 10): `/ah sell` не чаще, чем раз в столько секунд. Перед ожиданием бот делает
+/// принудительный жест мышью (антиафк) независимо от сообщения сервера, если задан `FORCE_AFK`.
+async fn gate_ah_sell(bot: &Client) {
+    let gap: u64 = std::env::var("SELL_MIN_GAP_SEC").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    if gap == 0 {
+        return;
+    }
+    if std::env::var("FORCE_AFK").is_ok() {
+        afk::un_afk(bot).await;
+    }
+    let last = LAST_AH_SELL.lock().ok().and_then(|g| *g);
+    if let Some(t) = last {
+        let need = Duration::from_secs(gap);
+        let el = t.elapsed();
+        if el < need {
+            crate::pause::sleep(need - el).await;
+        }
+    }
 }
