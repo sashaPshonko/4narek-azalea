@@ -153,6 +153,26 @@ fn start(state: Arc<Mutex<OrchState>>, username: String, say: bool) {
     });
 }
 
+/// При старте оркестратора: если desk-агент всё ещё держит сессию бота ЭТОЙ анархии (оркестратор перезапускали
+/// посреди проверки, процесс сессии потерян), освободить его — иначе desk-хост занят до таймаута резерва и
+/// следующие проверки останутся без передачи.
+pub fn spawn_stale_cleanup(state: Arc<Mutex<OrchState>>) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let desk = { state.lock().await.desk.clone() };
+        let Some(desk) = desk else { return };
+        let Ok((200, st)) = http_json(&desk.cfg, "GET", "/status", None).await else { return };
+        if st.get("state").and_then(|s| s.as_str()) == Some("idle") {
+            return;
+        }
+        let Some(who) = st.get("username").and_then(|s| s.as_str()) else { return };
+        if state.lock().await.bots.contains_key(who) && desk.active.lock().await.is_none() {
+            warn!("desk: у агента висит сессия бота {who} от прежнего запуска — освобождаю");
+            let _ = http_json(&desk.cfg, "POST", "/end", Some(json!({ "username": who }))).await;
+        }
+    });
+}
+
 /// Ручной запуск для проверки цепочки: файл `desk-trigger` в корне фермы с ником бота этого оркестратора
 /// (`ник` или `ник nosay` — без реплики с AnyDesk-ID в чат). Файл удаляется сразу после прочтения.
 pub fn spawn_trigger_watcher(state: Arc<Mutex<OrchState>>, farm_root: std::path::PathBuf) {
