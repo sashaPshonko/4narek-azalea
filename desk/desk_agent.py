@@ -43,7 +43,7 @@ ACCESS_KEY = "ad.security.interactive_access"
 # посторонние запросы без резерва сбрасываются кликом Dismiss.
 ACCESS_ASK = os.environ.get("DESK_ACCESS_ASK", "1")
 GRACE = int(os.environ.get("DESK_GRACE", "180"))  # сколько ждём возвращения проверяющего после отключения, с
-REJOIN_AFTER = int(os.environ.get("DESK_REJOIN_AFTER", "8"))  # клиент Minecraft без соединения дольше N с — заходим заново
+FAST_WAIT = float(os.environ.get("DESK_FAST_WAIT", "7"))  # быстрый заход в живом клиенте не удался за N с — полный перезапуск
 LAUNCH_WAIT = int(os.environ.get("DESK_LAUNCH_WAIT", "75"))  # Minecraft грузится ~30 с: после запуска ждём, не дёргаем
 TRACE = "/var/log/anydesk.trace"
 SESSIONS_DIR = os.environ.get("DESK_SESSIONS", "/home/mc/desk/sessions")
@@ -63,6 +63,7 @@ S = {
     "disc_at": 0.0,      # когда проверяющий отключился (для паузы перед завершением)
     "game_ok_at": 0.0,   # когда клиент Minecraft в последний раз был на прокси
     "launched_at": 0.0,  # когда игру запускали в последний раз
+    "fast_at": 0.0,      # когда начат быстрый заход в живом клиенте (0 — не идёт)
     "joined_at": 0.0,
     "rejoins": 0,
     "last_rejoin": 0.0,
@@ -162,6 +163,83 @@ def game_connected(host, port):
     return f"{host}:{port}" in out
 
 
+def _xd_out(*a):
+    return subprocess.run(["runuser", "-u", MC_USER, "--", "env", f"DISPLAY={DISPLAY}", *a],
+                          capture_output=True, text=True, timeout=10).stdout
+
+
+def _mc_window():
+    """Окно Minecraft → (id, x, y, w, h) КЛИЕНТСКОЙ области на экране или None. Координаты берём из xwininfo:
+    xdotool getwindowgeometry сдвигает позицию на рамку окна (≈5×29 px), и клики мажут мимо кнопок."""
+    for w in _xd_out("xdotool", "search", "--onlyvisible", "--name", "^Minecraft").split():
+        info = _xd_out("xwininfo", "-id", w)
+        m = {k: re.search(rf"{k}:\s+(\d+)", info) for k in ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")}
+        if all(m.values()) and int(m["Width"].group(1)) >= 600:
+            return (w, int(m["Absolute upper-left X"].group(1)), int(m["Absolute upper-left Y"].group(1)),
+                    int(m["Width"].group(1)), int(m["Height"].group(1)))
+    return None
+
+
+def _in_game(wid):
+    """В заголовке окна «… - Multiplayer (3rd-party Server)» — клиент на сервере, иначе в меню."""
+    return "Multiplayer (3rd-party" in _xd_out("xdotool", "getwindowname", wid)
+
+
+_snap_n = {"n": 0}
+
+
+def snap(tag):
+    """Снимок экрана в папку сессии (диагностика быстрого захода)."""
+    with lock:
+        d = S["dir"]
+    if not d:
+        return
+    _snap_n["n"] += 1
+    subprocess.Popen(["import", "-display", DISPLAY, "-window", "root", "-crop", "1000x560+470+250",
+                      os.path.join(d, f"fast-{_snap_n['n']:03d}-{tag}.png")],
+                     env={**os.environ, "XAUTHORITY": "/var/run/lightdm/root/:0", "DISPLAY": DISPLAY},
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def fast_rejoin(host, port):
+    """Клиент слетел с прокси, но процесс жив: заходим снова прямо в нём (≈2–3 с), без холодного запуска (~30 с).
+    Устойчиво к любому экрану: ждём, пока клиент заметит обрыв (иначе выходим сами через меню паузы), затем
+    Escape до главного экрана → Multiplayer → Direct Connection → адрес → Enter. True — действия выполнены."""
+    w = _mc_window()
+    if not w or not game_running():
+        return False
+    wid, x, y, wd, ht = w
+    def xd(*a):
+        subprocess.run(["runuser", "-u", MC_USER, "--", "env", f"DISPLAY={DISPLAY}", "xdotool", *a], capture_output=True, timeout=10)
+    def click(fx, fy):
+        xd("mousemove", str(x + int(wd * fx)), str(y + int(ht * fy)), "click", "1")
+    snap("0-before")
+    t0 = time.time()
+    while _in_game(wid) and time.time() - t0 < 1.5:   # клиент ещё не заметил обрыв
+        time.sleep(0.1)
+    if _in_game(wid):                                  # соединение «висит» — выходим сами: пауза → Disconnect
+        xd("key", "Escape")
+        time.sleep(0.3)
+        click(0.5, 0.68)
+        time.sleep(0.5)
+    click(0.4995, 0.67)                                # «Back to Server List» на экране Connection Lost / Disconnected
+    time.sleep(0.6)
+    snap("1-after-back")
+    click(0.497, 0.557)                                # если попали на главный экран — это «Multiplayer»; в списке серверов — пустое место
+    time.sleep(0.7)
+    click(0.327, 0.74)                                 # «Proceed» на предупреждении о сторонних серверах, если оно есть
+    time.sleep(0.2)
+    snap("2-multiplayer")
+    click(0.497, 0.84)                                 # Direct Connection
+    time.sleep(0.5)
+    xd("key", "ctrl+a")
+    xd("type", "--delay", "8", f"{host}:{port}")
+    snap("3-typed")
+    xd("key", "Return")
+    log(f"быстрый заход в живом клиенте → {host}:{port}")
+    return True
+
+
 def start_game(host, port):
     kill_game()
     time.sleep(1.5)
@@ -208,7 +286,7 @@ def reset(reason):
         log(f"end ({reason}) was_connected={S['was_connected']}")
         d = S["dir"]
         S.update(state="idle", username="", since=0.0, connected=False, was_connected=False, game_pid=0, dir="",
-                 host="", port=0, disc_at=0.0, game_ok_at=0.0, launched_at=0.0, joined_at=0.0, rejoins=0, last_rejoin=0.0)
+                 host="", port=0, disc_at=0.0, game_ok_at=0.0, launched_at=0.0, fast_at=0.0, joined_at=0.0, rejoins=0, last_rejoin=0.0)
     stop_recording()
     if d:
         try:
@@ -323,7 +401,7 @@ def watch_trace():
 
 def janitor():
     while True:
-        time.sleep(2)
+        time.sleep(0.5)
         try:
             watch_trace()
             with lock:
@@ -340,33 +418,55 @@ def janitor():
             if not was and now - since > RESERVE_TTL:
                 reset("резерв истёк, никто не подключился")
                 continue
-            # клиент Minecraft должен быть на прокси; отвалился — заходим заново
+            # клиент Minecraft должен быть на прокси; слетел — заходим заново СРАЗУ
             if st == "joined" and host and port:
                 if game_connected(host, port):
                     with lock:
                         S["game_ok_at"] = now
+                        S["fast_at"] = 0.0
                 else:
                     with lock:
-                        ok_at, launched = S["game_ok_at"], S["launched_at"]
-                        # был на прокси уже после последнего запуска — оборвался: ждём недолго;
-                        # ещё не заходил с этого запуска — даём игре загрузиться
-                        limit = REJOIN_AFTER if ok_at > launched else LAUNCH_WAIT
-                        due = now - max(ok_at, launched) > limit and now - S["last_rejoin"] > 10 and S["rejoins"] < 40
-                    if due and not port_open(host, port):
-                        # слетел сам бот (порт закрыт) — клиент не перезаходит; ферма завершит сессию
-                        if now - S.get("noport_log", 0) > 60:
-                            S["noport_log"] = now
-                            log("порт бота закрыт (бот слетел) — клиент не перезаходит")
-                        due = False
-                    if due:
-                        with lock:
-                            S["rejoins"] += 1
-                            S["last_rejoin"] = now
-                            n = S["rejoins"]
-                        log(f"клиент Minecraft не на прокси — захожу заново (попытка {n})")
-                        pid = start_game(host, port)
-                        with lock:
-                            S["game_pid"] = pid
+                        ok_at, launched, fast_at = S["game_ok_at"], S["launched_at"], S["fast_at"]
+                        was_in = ok_at > launched          # с этого запуска клиент уже заходил на прокси
+                    if was_in or fast_at:
+                        # слетел уже после захода (или идёт быстрый заход): без пауз
+                        if not fast_at:
+                            if not port_open(host, port):
+                                if now - S.get("noport_log", 0) > 60:
+                                    S["noport_log"] = now
+                                    log("порт бота закрыт (бот слетел) — клиент не перезаходит")
+                            else:
+                                done = fast_rejoin(host, port)
+                                with lock:
+                                    S["fast_at"] = time.time() if done else 0.0
+                                if not done:
+                                    with lock:
+                                        S["rejoins"] += 1
+                                    log("клиент слетел и окна нет — полный перезапуск")
+                                    pid = start_game(host, port)
+                                    with lock:
+                                        S["game_pid"] = pid
+                        elif now - fast_at > FAST_WAIT:
+                            # быстрый заход не помог — перезапускаем игру целиком
+                            with lock:
+                                S["fast_at"] = 0.0
+                                S["rejoins"] += 1
+                            if port_open(host, port):
+                                log("быстрый заход не удался — полный перезапуск клиента")
+                                pid = start_game(host, port)
+                                with lock:
+                                    S["game_pid"] = pid
+                    else:
+                        # первый заход после запуска: игра грузится ~30 с
+                        if now - max(ok_at, launched) > LAUNCH_WAIT and now - S["last_rejoin"] > 10 and S["rejoins"] < 40:
+                            if port_open(host, port):
+                                with lock:
+                                    S["rejoins"] += 1
+                                    S["last_rejoin"] = now
+                                log("клиент так и не зашёл после запуска — перезапуск")
+                                pid = start_game(host, port)
+                                with lock:
+                                    S["game_pid"] = pid
         except Exception as e:
             log(f"janitor: {e}")
 
