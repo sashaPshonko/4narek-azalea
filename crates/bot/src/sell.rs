@@ -219,6 +219,7 @@ pub async fn sell_pass(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState>
                 s.sell_ack = SellAck::Waiting;
             }
             delay::rnd("BASE_DELAY").await;
+            pre_sell_pause().await;
             cmd::say(bot, format!("/ah sell {price_i}"));
 
             let mut ack = wait_sell_ack(
@@ -908,4 +909,20 @@ fn tab_snapshot(state: &Arc<Mutex<BotState>>) -> std::collections::HashSet<Strin
 /// на `bot.tab_list().values().any(|p| p.profile.name.eq_ignore_ascii_case(nick))`.
 fn is_live_online(bot: &Client, nick: &str) -> bool {
     bot.player_uuid_by_username(nick).is_some()
+}
+/// Пауза перед `/ah sell`: env `SELL_PRE_DELAY_MS` = `10000-15000` (или одно число). Нет переменной — без паузы.
+async fn pre_sell_pause() {
+    let Ok(v) = std::env::var("SELL_PRE_DELAY_MS") else { return };
+    let (lo, hi) = match v.split_once('-') {
+        Some((a, b)) => (a.trim().parse::<u64>().unwrap_or(0), b.trim().parse::<u64>().unwrap_or(0)),
+        None => {
+            let n = v.trim().parse::<u64>().unwrap_or(0);
+            (n, n)
+        }
+    };
+    if hi == 0 {
+        return;
+    }
+    let ms = lo + rand::random::<u64>() % (hi.max(lo) - lo + 1);
+    crate::pause::sleep(Duration::from_millis(ms)).await;
 }
