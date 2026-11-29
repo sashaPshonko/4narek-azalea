@@ -58,7 +58,87 @@ fn mark_wire_rx() {
     LAST_WIRE_RX_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
 }
 
+// ============================================================================
+// (Локальная правка) Передача соединения человеку на время проверки читов (crate `view`, модуль `attach`).
+//
+// * `set_wire_tap` — вызывается на КАЖДЫЙ принятый с сокета пакет (после разбора): состояние протокола,
+//   сырые байты (без длины/сжатия: id + тело) и разобранный игровой пакет (только в Game).
+// * `set_hold(true)` — «логика бота молчит»: всё, что бот пишет серверу, отбрасывается, кроме служебных
+//   ответов (keep-alive, pong, подтверждение телепорта, чанков, ресурспака, конфигурации). Соединение при этом
+//   НЕ рвётся.
+// * `queue_serverbound_raw` — пакеты, которые клиент человека хочет отправить серверу. Пишутся тем же
+//   шифрованным потоком (порядок байтов сохраняется) в начале каждого тика, мимо фильтра `hold`.
+// ============================================================================
+
+/// Колбэк на входящий пакет: (состояние, сырой пакет, игровой пакет если состояние Game).
+pub type WireTap =
+    Box<dyn Fn(ConnectionProtocol, &[u8], Option<&ClientboundGamePacket>) + Send + Sync>;
+
+static WIRE_TAP: std::sync::OnceLock<std::sync::Mutex<Option<WireTap>>> = std::sync::OnceLock::new();
+static HOLD: AtomicBool = AtomicBool::new(false);
+static SERVERBOUND_QUEUE: std::sync::Mutex<Vec<Box<[u8]>>> = std::sync::Mutex::new(Vec::new());
+
+/// Устанавливает (или снимает, `None`) перехватчик входящих пакетов.
+pub fn set_wire_tap(tap: Option<WireTap>) {
+    let cell = WIRE_TAP.get_or_init(|| std::sync::Mutex::new(None));
+    *cell.lock().unwrap() = tap;
+}
+
+fn call_wire_tap(state: ConnectionProtocol, raw: &[u8], game: Option<&ClientboundGamePacket>) {
+    if let Some(cell) = WIRE_TAP.get() {
+        if let Some(tap) = cell.lock().unwrap().as_ref() {
+            tap(state, raw, game);
+        }
+    }
+}
+
+/// `true` — бот не пишет серверу (кроме служебных ответов), см. выше.
+pub fn set_hold(on: bool) {
+    HOLD.store(on, atomic::Ordering::SeqCst);
+}
+
+pub fn is_hold() -> bool {
+    HOLD.load(atomic::Ordering::SeqCst)
+}
+
+/// Положить сырой серверный пакет (id + тело) от клиента человека в очередь на отправку.
+pub fn queue_serverbound_raw(raw: Box<[u8]>) {
+    SERVERBOUND_QUEUE.lock().unwrap().push(raw);
+}
+
+/// Служебные пакеты, которые бот обязан отправлять даже во время `hold` (иначе сервер выкинет).
+fn hold_allows(debug_repr: &str) -> bool {
+    const ALLOW: [&str; 10] = [
+        "KeepAlive",
+        "Pong",
+        "AcceptTeleportation",
+        "ChunkBatchReceived",
+        "ResourcePack",
+        "ConfigurationAcknowledged",
+        "FinishConfiguration",
+        "SelectKnownPacks",
+        "CookieResponse",
+        "LoginAcknowledged",
+    ];
+    ALLOW.iter().any(|a| debug_repr.starts_with(a))
+}
+
 pub fn read_packets(ecs: &mut World) {
+    // пакеты клиента человека → серверу (мимо фильтра hold)
+    {
+        let batch: Vec<Box<[u8]>> = std::mem::take(&mut *SERVERBOUND_QUEUE.lock().unwrap());
+        if !batch.is_empty() {
+            let mut q = ecs.query::<&mut RawConnection>();
+            for mut conn in q.iter_mut(ecs) {
+                if let Some(net) = conn.network.as_mut() {
+                    for raw in &batch {
+                        let _ = net.write_raw(raw);
+                    }
+                }
+            }
+        }
+    }
+
     let mut entity_and_conn_query = ecs.query::<(Entity, &mut RawConnection)>();
     let mut conn_query = ecs.query::<&mut RawConnection>();
 
@@ -289,6 +369,7 @@ pub fn handle_raw_packet(
         ConnectionProtocol::Game => {
             let packet = Arc::new(deserialize_packet::<ClientboundGamePacket>(stream)?);
             trace!("Packet: {packet:?}");
+            call_wire_tap(state, raw_packet, Some(packet.as_ref()));
             game::process_packet(ecs, entity, packet.as_ref());
             queued_packet_events
                 .game
@@ -300,6 +381,7 @@ pub fn handle_raw_packet(
         ConnectionProtocol::Login => {
             let packet = Arc::new(deserialize_packet::<ClientboundLoginPacket>(stream)?);
             trace!("Packet: {packet:?}");
+            call_wire_tap(state, raw_packet, None);
             login::process_packet(ecs, entity, &packet);
             queued_packet_events
                 .login
@@ -308,6 +390,7 @@ pub fn handle_raw_packet(
         ConnectionProtocol::Configuration => {
             let packet = Arc::new(deserialize_packet::<ClientboundConfigPacket>(stream)?);
             trace!("Packet: {packet:?}");
+            call_wire_tap(state, raw_packet, None);
             config::process_packet(ecs, entity, &packet);
             queued_packet_events
                 .config
@@ -336,6 +419,9 @@ impl NetworkConnection {
         packet: impl Packet<P>,
     ) -> Result<(), WritePacketError> {
         let packet = packet.into_variant();
+        if is_hold() && !hold_allows(&format!("{packet:?}")) {
+            return Ok(()); // проверка читов: логика бота молчит, управляет человек
+        }
         let raw_packet = serialize_packet(&packet)?;
         self.write_raw(&raw_packet)?;
 

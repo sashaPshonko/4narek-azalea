@@ -580,6 +580,11 @@ async fn main() -> Result<()> {
                 active_vec
             );
             for (idx, name) in order.iter().enumerate() {
+                // проверка читов: бот передан человеку — расписание его не трогает (ни перерыв, ни kill)
+                if st_sched.lock().await.bots.get(name).map_or(false, |b| b.desk) {
+                    info!("schedule an{an}: {name} (idx={idx}) на проверке читов — пропускаю");
+                    continue;
+                }
                 let active = schedule_arc.is_active(idx, now);
                 let running = alive.contains(name);
                 let binding = bindings.get(name).copied();
@@ -1336,6 +1341,10 @@ async fn start_all(state: Arc<Mutex<OrchState>>, go_tx: GoTx, restart_tx: Restar
 
 async fn kill_worker(state: &Arc<Mutex<OrchState>>, username: &str) {
     let mut g = state.lock().await;
+    if g.bots.get(username).map_or(false, |b| b.desk) {
+        warn!("{username}: kill_worker пропущен — бот на проверке читов (выход из игры = бан)");
+        return;
+    }
     g.parked.remove(username);
     if let Some(mut wh) = g.workers.remove(username) {
         info!("{username}: kill_worker (перерыв)");
@@ -2965,6 +2974,9 @@ async fn broadcast_cmd(state: &Arc<Mutex<OrchState>>, cmd: &OrchCmd) -> Result<(
 async fn send_cmd_to(state: &Arc<Mutex<OrchState>>, username: &str, cmd: &OrchCmd) -> Result<()> {
     let line = serde_json::to_string(cmd)? + "\n";
     let mut g = state.lock().await;
+    if matches!(cmd, OrchCmd::Park { .. }) && g.bots.get(username).map_or(false, |b| b.desk) {
+        return Ok(()); // на проверке бот в хаб не уходит
+    }
     if let Some(wh) = g.workers.get_mut(username) {
         wh.stdin.write_all(line.as_bytes()).await?;
     }

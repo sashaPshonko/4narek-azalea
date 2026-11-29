@@ -1,16 +1,19 @@
 //! Передача управления ботом человеку на desk-хосте (проверка читов).
 //!
-//! Когда воркер присылает `staff_check`:
+//! **Бот остаётся в игре на своём соединении** — выход из игры во время проверки = бан. Когда воркер присылает
+//! `staff_check`:
 //!   1. `POST desk/reserve` — desk-агент занимает AnyDesk под проверку и отдаёт ID;
 //!   2. бот отправляет серверу `/anydesk <ID>` (так просит сообщение о проверке), ждёт пару секунд;
-//!   3. логика бота **останавливается** (`BotRuntime.desk = true`, воркер убит, респавн заблокирован);
-//!   4. orch поднимает `view`-прокси на порту фермы: он заходит на сервер под ником бота через его же прокси
-//!      и пересылает клиенту **все** байты как есть, а пакеты окон/чата/кликов пишет в `desk-log/`;
-//!   5. `POST desk/join {host, port}` — на desk-хосте Minecraft заходит на этот прокси (проверяющий по AnyDesk
-//!      видит экран, подтверждение AnyDesk desk-агент принимает сам);
-//!   6. пока проверка идёт, опрашиваем `GET desk/status`; когда агент вернулся в `idle` (проверяющий
-//!      отключился / резерв истёк) или вышло `max_session_s` — гасим прокси, `POST desk/end`, снимаем блок и
-//!      респавним бота.
+//!   3. `BotRuntime.desk = true` (расписание/перерывы/kill бота не трогают) и воркеру уходит `desk_attach`:
+//!      он поднимает порт, его логика молчит (hold), соединение с сервером не рвётся;
+//!   4. `POST desk/join {host, port}` — Minecraft на desk-хосте заходит на порт воркера; ему проигрывается
+//!      кэш состояния (мир, окна, чат…), дальше пакеты идут вживую в обе стороны;
+//!   5. пока проверка идёт, опрашиваем `GET desk/status`; когда агент вернулся в `idle` (проверяющий
+//!      отключился / резерв истёк), вышло `max_session_s` или воркер умер — `desk_release` (бот продолжает с
+//!      позиции человека), `POST desk/end`, снимаем блок.
+//!
+//! Логи сессии — `desk-log/<ник>-<время>/`: `server.jsonl` (всё, что сервер присылал боту, и действия клиента),
+//! `anydesk.log` (события AnyDesk) и `screen.mp4` на desk-хосте (запись экрана, где виден и чат AnyDesk).
 //!
 //! Конфиг `desk.json` в корне фермы (нет файла или `enabled: false` — передача выключена, проверка просто идёт в Go):
 //! `{"enabled": true, "url": "http://31.128.44.210:7700", "token": "...", "farm_host": "45.12.75.51",
@@ -176,20 +179,25 @@ async fn run_session(state: Arc<Mutex<OrchState>>, desk: Arc<Desk>, username: St
         }
     }
     *desk.active.lock().await = None;
-    let restart = { state.lock().await.restart_tx.clone() };
-    let _ = restart.send(username.clone());
-    info!("desk {username}: сессия закончена, бот возвращается в работу");
+    let (restart, alive) = {
+        let g = state.lock().await;
+        (g.restart_tx.clone(), g.workers.contains_key(&username))
+    };
+    if !alive {
+        let _ = restart.send(username.clone());
+    }
+    info!("desk {username}: сессия закончена, бот продолжает работу");
     res
 }
 
 async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username: &str, say: bool) -> Result<()> {
     let cfg = &desk.cfg;
-    // данные бота и порт
-    let (password, proxy, idx) = {
+    let idx = {
         let g = state.lock().await;
-        let rt = g.bots.get(username).context("нет такого бота")?;
-        let idx = g.bot_order.iter().position(|n| n == username).unwrap_or(0);
-        (rt.cfg.password.clone(), rt.proxy.clone(), idx)
+        if !g.workers.contains_key(username) {
+            return Err(anyhow!("воркер {username} не запущен — передавать нечего"));
+        }
+        g.bot_order.iter().position(|n| n == username).unwrap_or(0)
     };
     let port = cfg.port_base + idx as u16;
 
@@ -205,78 +213,87 @@ async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username
     let anydesk = v.get("anydesk").and_then(|x| x.as_str()).unwrap_or("").to_string();
     info!("desk {username}: резерв ok, AnyDesk {anydesk}");
 
-    // 2. бот называет ID в чате и ждёт
+    // 2. бот называет ID серверу и ждёт
     if say && !anydesk.is_empty() {
         crate::send_cmd_to(state, username, &OrchCmd::Say { text: format!("/anydesk {anydesk}") }).await.ok();
     }
     tokio::time::sleep(Duration::from_secs(cfg.say_delay_s)).await;
 
-    // 3. логика бота останавливается
+    // 3. папка сессии, бот на проверке, воркер поднимает порт (соединение с сервером не рвётся)
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let dir = desk.log_dir.join(format!("{username}-{stamp}"));
+    std::fs::create_dir_all(&dir).ok();
     {
         let mut g = state.lock().await;
         if let Some(rt) = g.bots.get_mut(username) {
             rt.desk = true;
         }
     }
-    crate::kill_worker(state, username).await;
-    info!("desk {username}: логика бота остановлена, управление у человека");
+    let attach = OrchCmd::DeskAttach { port, log: dir.join("server.jsonl").to_string_lossy().into_owned() };
+    crate::send_cmd_to(state, username, &attach).await?;
+    info!("desk {username}: управление передано, бот остаётся в игре (порт {port}, логи {})", dir.display());
 
-    // 4. view-прокси под ником бота
-    std::fs::create_dir_all(&desk.log_dir).ok();
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let vcfg = view::Cfg {
-        username: username.to_string(),
-        password,
-        host: "mc.funtime.su".into(),
-        port: 25565,
-        socks: (!proxy.is_empty()).then_some(proxy),
-        view_addr: format!("0.0.0.0:{port}"),
-        packet_log: desk.log_dir.join(format!("{username}-{stamp}.jsonl")),
-        auto_login: true, // /reg + /l паролем бота, чтобы проверяющий сразу видел залогиненного бота
-    };
-    let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
-    let view_task = tokio::spawn(async move {
-        if let Err(e) = view::serve(vcfg, Some(ev_tx)).await {
-            warn!("view: {e:#}");
+    let result = run_viewer_phase(state, desk, username, port).await;
+
+    // 4. вернуть бота: логика продолжается с позиции человека; закрыть desk, забрать лог AnyDesk
+    let _ = crate::send_cmd_to(state, username, &OrchCmd::DeskRelease).await;
+    match http_json(cfg, "POST", "/end", None).await {
+        Ok((200, v)) => {
+            if let Some(t) = v.get("anydesk_log").and_then(|x| x.as_str()) {
+                let _ = std::fs::write(dir.join("anydesk.log"), t);
+            }
+            if let Some(d) = v.get("session_dir").and_then(|x| x.as_str()) {
+                info!("desk {username}: запись экрана и логи AnyDesk на desk-хосте: {d}");
+                let _ = std::fs::write(dir.join("desk-host.txt"), d);
+            }
         }
-    });
-    tokio::time::sleep(Duration::from_millis(500)).await;
+        other => warn!("desk {username}: /end → {other:?}"),
+    }
+    result
+}
 
-    // 5. Minecraft на desk-хосте заходит в прокси
+/// Ждём, пока идёт проверка: прокси жив, воркер жив, desk-агент занят.
+async fn run_viewer_phase(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username: &str, port: u16) -> Result<()> {
+    let cfg = &desk.cfg;
+    // порт воркера должен реально слушать, иначе клиенту некуда заходить
+    let mut listening = false;
+    for _ in 0..20 {
+        if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+            listening = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    if !listening {
+        return Err(anyhow!("воркер не поднял порт {port}"));
+    }
     let join = http_json(cfg, "POST", "/join", Some(json!({ "host": cfg.farm_host, "port": port }))).await;
     if !matches!(join, Ok((200, _))) {
-        view_task.abort();
-        let _ = http_json(cfg, "POST", "/end", None).await;
         return Err(anyhow!("join: {join:?}"));
     }
     info!("desk {username}: Minecraft на desk-хосте заходит на {}:{port}", cfg.farm_host);
 
-    // 6. ждём конца проверки
     let started = std::time::Instant::now();
     let mut ticker = tokio::time::interval(Duration::from_secs(3));
     loop {
-        tokio::select! {
-            Some(ev) = ev_rx.recv() => info!("desk {username}: view {ev:?}"),
-            _ = ticker.tick() => {
-                if started.elapsed() > Duration::from_secs(cfg.max_session_s) {
-                    warn!("desk {username}: max_session_s вышло — завершаю");
-                    break;
-                }
-                match http_json(cfg, "GET", "/status", None).await {
-                    Ok((200, st)) if st.get("state").and_then(|s| s.as_str()) == Some("idle") => {
-                        info!("desk {username}: desk-агент свободен — проверка окончена");
-                        break;
-                    }
-                    Ok(_) => {}
-                    Err(e) => warn!("desk status: {e:#}"),
-                }
+        ticker.tick().await;
+        if started.elapsed() > Duration::from_secs(cfg.max_session_s) {
+            warn!("desk {username}: max_session_s вышло — завершаю");
+            return Ok(());
+        }
+        if !state.lock().await.workers.contains_key(username) {
+            return Err(anyhow!("воркер {username} завершился во время проверки"));
+        }
+        match http_json(cfg, "GET", "/status", None).await {
+            Ok((200, st)) if st.get("state").and_then(|s| s.as_str()) == Some("idle") => {
+                info!("desk {username}: desk-агент свободен — проверка окончена");
+                return Ok(());
             }
+            Ok(_) => {}
+            Err(e) => warn!("desk status: {e:#}"),
         }
     }
-    view_task.abort();
-    let _ = http_json(cfg, "POST", "/end", None).await;
-    Ok(())
 }

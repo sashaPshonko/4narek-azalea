@@ -21,6 +21,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+pub mod attach;
+
 use anyhow::{anyhow, Result};
 use azalea::protocol::{
     connect::{Connection, Proxy, RawReadConnection, RawWriteConnection},
@@ -122,14 +124,14 @@ fn now_iso() -> String {
 }
 
 #[derive(Clone)]
-struct PacketLog(Arc<Mutex<std::fs::File>>);
+pub(crate) struct PacketLog(Arc<Mutex<std::fs::File>>);
 
 impl PacketLog {
-    fn open(path: &Path) -> Result<Self> {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
         let f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
         Ok(Self(Arc::new(Mutex::new(f))))
     }
-    fn write(&self, dir: &str, name: &str, mut extra: Value) {
+    pub(crate) fn write(&self, dir: &str, name: &str, mut extra: Value) {
         if let Some(o) = extra.as_object_mut() {
             o.insert("t".into(), json!(now_iso()));
             o.insert("dir".into(), json!(dir));
@@ -147,7 +149,7 @@ fn item_json(it: &ItemStack) -> Value {
     serde_json::to_value(it).unwrap_or_else(|_| json!(format!("{it:?}")))
 }
 
-fn log_clientbound(log: &PacketLog, p: &ClientboundGamePacket) {
+pub(crate) fn log_clientbound(log: &PacketLog, p: &ClientboundGamePacket) {
     match p {
         ClientboundGamePacket::OpenScreen(p) => log.write(
             "cb",
@@ -183,11 +185,34 @@ fn log_clientbound(log: &PacketLog, p: &ClientboundGamePacket) {
             log.write("cb", "disconnect", json!({"text": p.reason.to_string()}))
         }
         ClientboundGamePacket::Login(_) => log.write("sys", "login", json!({})),
-        _ => {}
+        ClientboundGamePacket::PlayerChat(p) => {
+            log.write("cb", "chat", json!({"text": format!("{:?}", p), "kind": "player_chat"}))
+        }
+        ClientboundGamePacket::DisguisedChat(p) => {
+            log.write("cb", "chat", json!({"text": format!("{:?}", p), "kind": "disguised_chat"}))
+        }
+        ClientboundGamePacket::SetTitleText(p) => log.write("cb", "title", json!({"text": format!("{:?}", p)})),
+        ClientboundGamePacket::SetSubtitleText(p) => log.write("cb", "subtitle", json!({"text": format!("{:?}", p)})),
+        ClientboundGamePacket::SetActionBarText(p) => log.write("cb", "actionbar", json!({"text": format!("{:?}", p)})),
+        ClientboundGamePacket::OpenScreen(_) => {}
+        other => {
+            // всё остальное — только тип пакета, кроме шумных (движение сущностей, чанки, звуки, keep-alive)
+            let dbg = format!("{other:?}");
+            let kind = dbg.split(|c| c == '(' || c == ' ').next().unwrap_or("?");
+            const NOISE: [&str; 22] = [
+                "MoveEntity", "RotateHead", "EntityPositionSync", "TeleportEntity", "SetEntityMotion", "KeepAlive",
+                "Ping", "PongResponse", "LevelChunkWithLight", "LightUpdate", "ForgetLevelChunk", "ChunkBatch",
+                "BundleDelimiter", "Sound", "LevelParticles", "SetEntityData", "UpdateAttributes", "SetTime",
+                "SetEquipment", "Animate", "BlockUpdate", "SectionBlocksUpdate",
+            ];
+            if !NOISE.iter().any(|n| kind.starts_with(n)) {
+                log.write("cb", "pkt", json!({ "kind": kind }));
+            }
+        }
     }
 }
 
-fn log_serverbound(log: &PacketLog, p: &ServerboundGamePacket) {
+pub(crate) fn log_serverbound(log: &PacketLog, p: &ServerboundGamePacket) {
     match p {
         ServerboundGamePacket::ContainerClick(p) => {
             let changed: Vec<Value> = p

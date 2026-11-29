@@ -838,6 +838,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "view",
 ]
 
 [[package]]
@@ -2262,7 +2263,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
- "view",
 ]
 
 [[package]]
@@ -3617,6 +3617,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "azalea",
+ "azalea-client",
  "azalea-inventory",
  "parking_lot",
  "serde",

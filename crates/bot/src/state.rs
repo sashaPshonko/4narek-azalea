@@ -58,6 +58,9 @@ pub struct BotState {
     pub pending_peer_pay: Option<(String, i64)>,
     /// Текст, который оркестратор попросил сказать в чат (`OrchCmd::Say`).
     pub pending_say: Option<String>,
+    /// Команды оркестратора про передачу управления человеку (`OrchCmd::DeskAttach` / `DeskRelease`).
+    pub pending_desk_attach: Option<(u16, String)>,
+    pub pending_desk_release: bool,
     pub need_sell_price: Option<f64>,
 
     pub listings: ListingMemory,
@@ -320,6 +323,8 @@ impl BotState {
             equalizing: false,
             pending_peer_pay: None,
             pending_say: None,
+            pending_desk_attach: None,
+            pending_desk_release: false,
             need_sell_price: None,
 
             listings: ListingMemory::default(),
@@ -533,6 +538,12 @@ impl BotState {
             }
             OrchCmd::Say { text } => {
                 self.pending_say = Some(text);
+            }
+            OrchCmd::DeskAttach { port, log } => {
+                self.pending_desk_attach = Some((port, log));
+            }
+            OrchCmd::DeskRelease => {
+                self.pending_desk_release = true;
             }
             OrchCmd::Other => {}
         }

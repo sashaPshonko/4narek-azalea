@@ -49,6 +49,7 @@ mod boot;
 mod captcha;
 mod cmd;
 mod delay;
+mod desk;
 mod funtime_price;
 mod health;
 mod invis;
@@ -99,6 +100,8 @@ pub fn excess_threshold() -> f64 { ipc::balance::k(EXCESS_THRESHOLD_BASE) }
 async fn main() -> anyhow::Result<()> {
     let boot = boot::read_boot().await?;
     ipc::balance::init(boot.anarchy);
+    // перехват входящих пакетов для передачи соединения человеку при проверке читов (кэш состояния)
+    let _ = view::attach::install();
     ipc::pretty_log::init_bot(&boot.username);
     delay::init_bot_delay_profile(&boot.username);
     info!(
@@ -152,6 +155,21 @@ async fn main() -> anyhow::Result<()> {
                             tokio::time::sleep(Duration::from_secs(3)).await;
                             anarchy::clear_anarchy(&g_flush, "перерыв: /hub");
                         }
+                    }
+                }
+
+                // Передача соединения человеку (проверка читов) / возврат боту.
+                {
+                    let (attach, release) = {
+                        let mut st = g_flush.lock();
+                        (st.pending_desk_attach.take(), std::mem::take(&mut st.pending_desk_release))
+                    };
+                    if let Some((port, log)) = attach {
+                        let name = g_flush.lock().username.clone();
+                        desk::begin(&view::attach::install(), &name, port, &log);
+                    }
+                    if release {
+                        desk::end(&view::attach::install());
                     }
                 }
 

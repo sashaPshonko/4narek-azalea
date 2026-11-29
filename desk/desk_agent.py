@@ -5,7 +5,12 @@
   POST /reserve {username}        -> резерв (409, если занято); в ответе AnyDesk-ID для проверяющего
   POST /join {host, port}         -> запускаем Minecraft, он заходит на host:port (view-прокси фермы)
   GET  /status                    -> {state, username, anydesk, connected, ...}
-  POST /end                       -> закрываем игру, снимаем разрешение AnyDesk, state=idle
+  POST /end                       -> закрываем игру, снимаем разрешение AnyDesk, state=idle;
+                                     в ответе session_dir и anydesk_log (события AnyDesk за сессию)
+
+Записи сессии (на desk-хосте, SESSIONS_DIR/<время>-<ник>/): anydesk.log — трасса AnyDesk (подключения, приём,
+отключения), screen.mp4 — запись экрана (в кадре Minecraft и окно AnyDesk с чатом проверяющего: текст чата AnyDesk
+на Linux нигде не сохраняется, только на экране).
 
 AnyDesk: постоянного пароля нет (профиль _unattended_access удалён), по умолчанию входящие
 подключения отклоняются. Пока есть резерв, подключение разрешается автоматически
@@ -34,6 +39,8 @@ ACCESS_KEY = "ad.security.interactive_access"
 ACCESS_ALLOW = os.environ.get("DESK_ACCESS_ALLOW", "1")
 ACCESS_DENY = os.environ.get("DESK_ACCESS_DENY", "2")
 TRACE = "/var/log/anydesk.trace"
+SESSIONS_DIR = os.environ.get("DESK_SESSIONS", "/home/mc/desk/sessions")
+SCREEN = os.environ.get("DESK_SCREEN", "1920x1080")
 
 lock = threading.Lock()
 S = {
@@ -43,7 +50,10 @@ S = {
     "connected": False,   # проверяющий сейчас в AnyDesk
     "was_connected": False,
     "game_pid": 0,
+    "dir": "",
 }
+_rec = {"proc": None}
+_last = {"session_dir": "", "anydesk_log": ""}
 
 
 def log(msg):
@@ -123,10 +133,47 @@ def start_game(host, port):
     return p.pid
 
 
+def start_session_artifacts(username):
+    """Папка сессии + запись экрана (ffmpeg x11grab, 2 к/с, фрагментированный mp4 — переживает обрыв)."""
+    d = os.path.join(SESSIONS_DIR, f"{time.strftime('%Y%m%d-%H%M%S')}-{re.sub(r'[^A-Za-z0-9_-]', '_', username)}")
+    os.makedirs(d, exist_ok=True)
+    subprocess.run(["chown", "-R", MC_USER, SESSIONS_DIR], timeout=10)
+    with lock:
+        S["dir"] = d
+    try:
+        _rec["proc"] = subprocess.Popen(
+            ["runuser", "-u", MC_USER, "--", "ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab",
+             "-framerate", "2", "-video_size", SCREEN, "-i", f"{DISPLAY}.0", "-c:v", "libx264", "-preset", "ultrafast",
+             "-crf", "33", "-pix_fmt", "yuv420p", "-movflags", "+frag_keyframe+empty_moov", os.path.join(d, "screen.mp4")],
+            stdout=subprocess.DEVNULL, stderr=open(os.path.join(d, "ffmpeg.err"), "ab"), start_new_session=True)
+        log(f"запись экрана → {d}/screen.mp4")
+    except Exception as e:
+        log(f"ffmpeg: {e}")
+
+
+def stop_recording():
+    p = _rec.get("proc")
+    _rec["proc"] = None
+    if p and p.poll() is None:
+        subprocess.run(["pkill", "-INT", "-u", MC_USER, "-x", "ffmpeg"], timeout=10)
+        try:
+            p.wait(timeout=8)
+        except Exception:
+            subprocess.run(["pkill", "-KILL", "-u", MC_USER, "-x", "ffmpeg"], timeout=10)
+
+
 def reset(reason):
     with lock:
         log(f"end ({reason}) was_connected={S['was_connected']}")
-        S.update(state="idle", username="", since=0.0, connected=False, was_connected=False, game_pid=0)
+        d = S["dir"]
+        S.update(state="idle", username="", since=0.0, connected=False, was_connected=False, game_pid=0, dir="")
+    stop_recording()
+    if d:
+        try:
+            text = open(os.path.join(d, "anydesk.log"), errors="replace").read()[-300_000:]
+        except OSError:
+            text = ""
+        _last.update(session_dir=d, anydesk_log=text)
     kill_game()
     set_access(ACCESS_DENY)
 
@@ -178,6 +225,14 @@ def watch_trace():
         low = line.lower()
         if "app.session" in low or "anynet.connection_mgr" in low:
             log(f"trace: {line[-160:]}")
+        with lock:
+            sd = S["dir"]
+        if sd and "fiber.scheduler" not in low and "ipc" not in low:
+            try:
+                with open(os.path.join(sd, "anydesk.log"), "a") as f:
+                    f.write(line + "\n")
+            except OSError:
+                pass
         with lock:
             idle = S["state"] == "idle"
         if "send route info for the accept window" in low and not idle:
@@ -258,6 +313,7 @@ class H(BaseHTTPRequestHandler):
                          connected=False, was_connected=False)
             set_access(ACCESS_ALLOW)
             ensure_frontend()
+            start_session_artifacts(S["username"])
             return self._send(200, {"ok": True, "anydesk": anydesk_id()})
         if self.path == "/join":
             with lock:
@@ -271,8 +327,11 @@ class H(BaseHTTPRequestHandler):
                 S.update(state="joined", game_pid=pid)
             return self._send(200, {"ok": True})
         if self.path == "/end":
-            reset("по команде фермы")
-            return self._send(200, {"ok": True})
+            with lock:
+                active = S["state"] != "idle"
+            if active:
+                reset("по команде фермы")
+            return self._send(200, {"ok": True, **_last})
         self._send(404, {"error": "not found"})
 
 
