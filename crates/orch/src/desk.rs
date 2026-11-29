@@ -2,7 +2,7 @@
 //!
 //! Когда воркер присылает `staff_check`:
 //!   1. `POST desk/reserve` — desk-агент занимает AnyDesk под проверку и отдаёт ID;
-//!   2. бот пишет ID в чат (`OrchCmd::Say`), ждёт пару секунд;
+//!   2. бот отправляет серверу `/anydesk <ID>` (так просит сообщение о проверке), ждёт пару секунд;
 //!   3. логика бота **останавливается** (`BotRuntime.desk = true`, воркер убит, респавн заблокирован);
 //!   4. orch поднимает `view`-прокси на порту фермы: он заходит на сервер под ником бота через его же прокси
 //!      и пересылает клиенту **все** байты как есть, а пакеты окон/чата/кликов пишет в `desk-log/`;
@@ -207,7 +207,7 @@ async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username
 
     // 2. бот называет ID в чате и ждёт
     if say && !anydesk.is_empty() {
-        crate::send_cmd_to(state, username, &OrchCmd::Say { text: anydesk.clone() }).await.ok();
+        crate::send_cmd_to(state, username, &OrchCmd::Say { text: format!("/anydesk {anydesk}") }).await.ok();
     }
     tokio::time::sleep(Duration::from_secs(cfg.say_delay_s)).await;
 
