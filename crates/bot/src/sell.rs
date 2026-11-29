@@ -938,10 +938,25 @@ fn mark_ah_sell() {
     }
 }
 
-/// Env `SELL_MIN_GAP_SEC` (например 10): `/ah sell` не чаще, чем раз в столько секунд. Перед ожиданием бот делает
+/// Env `SELL_MIN_GAP_SEC` (например `10-15`): `/ah sell` не чаще, чем раз в столько секунд (случайно из диапазона). Перед ожиданием бот делает
 /// принудительный жест мышью (антиафк) независимо от сообщения сервера, если задан `FORCE_AFK`.
 async fn gate_ah_sell(bot: &Client) {
-    let gap: u64 = std::env::var("SELL_MIN_GAP_SEC").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    // `10-15` (или одно число): на каждую команду берётся своё значение из диапазона
+    let gap: u64 = {
+        let v = std::env::var("SELL_MIN_GAP_SEC").unwrap_or_default();
+        let (lo, hi) = match v.split_once('-') {
+            Some((a, b)) => (a.trim().parse::<u64>().unwrap_or(0), b.trim().parse::<u64>().unwrap_or(0)),
+            None => {
+                let n = v.trim().parse::<u64>().unwrap_or(0);
+                (n, n)
+            }
+        };
+        if hi == 0 {
+            0
+        } else {
+            lo + rand::random::<u64>() % (hi.max(lo) - lo + 1)
+        }
+    };
     if gap == 0 {
         return;
     }
