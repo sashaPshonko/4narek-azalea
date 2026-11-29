@@ -195,6 +195,10 @@ pub enum OrchCmd {
     #[serde(rename = "park")]
     Park { on: bool },
 
+    /// Оркестратор → воркеру: написать в чат (AnyDesk-ID проверяющему перед передачей управления).
+    #[serde(rename = "say")]
+    Say { text: String },
+
     #[serde(rename = "shutdown")]
     Shutdown,
     #[serde(other)]

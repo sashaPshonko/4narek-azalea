@@ -16,3 +16,7 @@ bindings.json.lock
 /nursery-status.json
 /bot-slots.jsonl
 rp-cache/
+
+# desk: токен и логи сессий проверки (только на ферме)
+/desk.json
+/desk-log/

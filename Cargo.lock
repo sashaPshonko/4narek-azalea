@@ -2262,6 +2262,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "view",
 ]
 
 [[package]]

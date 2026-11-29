@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""desk-агент: GUI-хост с TLauncher/Minecraft и AnyDesk.
+
+Ферма (orch) ведёт сессию «проверки» так:
+  POST /reserve {username}        -> резерв (409, если занято); в ответе AnyDesk-ID для проверяющего
+  POST /join {host, port}         -> запускаем Minecraft, он заходит на host:port (view-прокси фермы)
+  GET  /status                    -> {state, username, anydesk, connected, ...}
+  POST /end                       -> закрываем игру, снимаем разрешение AnyDesk, state=idle
+
+AnyDesk: постоянного пароля нет (профиль _unattended_access удалён), по умолчанию входящие
+подключения отклоняются. Пока есть резерв, подключение разрешается автоматически
+(accept); сразу после /end снова deny.
+
+Запуск: см. desk/install.sh (systemd unit desk-agent). Токен — в /etc/desk-agent.env (DESK_TOKEN).
+"""
+import json
+import os
+import re
+import signal
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TOKEN = os.environ.get("DESK_TOKEN", "")
+PORT = int(os.environ.get("DESK_PORT", "7700"))
+MC_USER = os.environ.get("DESK_MC_USER", "mc")
+DISPLAY = os.environ.get("DISPLAY", ":0")
+LAUNCH = os.environ.get("DESK_LAUNCH", "/home/mc/desk/launch.sh")
+RESERVE_TTL = int(os.environ.get("DESK_RESERVE_TTL", "900"))  # резерв без подключения живёт 15 мин
+ANYDESK_CONF = "/etc/anydesk/system.conf"
+ACCESS_KEY = "ad.security.interactive_access"
+# значения interactive_access в AnyDesk: 0 — всегда спрашивать, 1 — принимать сразу, 2 — отклонять
+ACCESS_ALLOW = os.environ.get("DESK_ACCESS_ALLOW", "1")
+ACCESS_DENY = os.environ.get("DESK_ACCESS_DENY", "2")
+TRACE = "/var/log/anydesk.trace"
+
+lock = threading.Lock()
+S = {
+    "state": "idle",  # idle | reserved | joined | ended
+    "username": "",
+    "since": 0.0,
+    "connected": False,   # проверяющий сейчас в AnyDesk
+    "was_connected": False,
+    "game_pid": 0,
+}
+
+
+def log(msg):
+    print(time.strftime("%H:%M:%S"), msg, flush=True)
+
+
+def anydesk_id(wait=20):
+    """AnyDesk-ID; после перезапуска сервиса несколько секунд отвечает SERVICE_NOT_RUNNING — ждём цифры."""
+    end = time.time() + wait
+    while True:
+        try:
+            out = subprocess.run(["anydesk", "--get-id"], capture_output=True, text=True, timeout=10).stdout.strip()
+        except Exception:
+            out = ""
+        if out.isdigit() or time.time() >= end:
+            return out if out.isdigit() else ""
+        time.sleep(1)
+
+
+def set_access(value):
+    """Меняет interactive_access в system.conf и перечитывает конфиг сервисом."""
+    try:
+        lines = []
+        try:
+            lines = open(ANYDESK_CONF).read().splitlines()
+        except FileNotFoundError:
+            pass
+        lines = [l for l in lines if not l.startswith(ACCESS_KEY + "=")]
+        lines.append(f"{ACCESS_KEY}={value}")
+        open(ANYDESK_CONF, "w").write("\n".join(lines) + "\n")
+        subprocess.run(["systemctl", "restart", "anydesk"], timeout=30)
+        log(f"anydesk interactive_access={value}")
+    except Exception as e:
+        log(f"set_access: {e}")
+
+
+def kill_game():
+    subprocess.run(["pkill", "-u", MC_USER, "-f", "net.minecraft"], timeout=10)
+    subprocess.run(["pkill", "-u", MC_USER, "-f", "TLauncher.jar"], timeout=10)
+
+
+def start_game(host, port):
+    kill_game()
+    time.sleep(1.5)
+    env = f"DISPLAY={DISPLAY}"
+    cmd = ["runuser", "-u", MC_USER, "--", "env", env, "bash", LAUNCH, f"{host}:{port}"]
+    p = subprocess.Popen(cmd, stdout=open("/tmp/desk-game.log", "ab"), stderr=subprocess.STDOUT, start_new_session=True)
+    log(f"game start → {host}:{port} pid={p.pid}")
+    return p.pid
+
+
+def reset(reason):
+    with lock:
+        log(f"end ({reason}) was_connected={S['was_connected']}")
+        S.update(state="idle", username="", since=0.0, connected=False, was_connected=False, game_pid=0)
+    kill_game()
+    set_access(ACCESS_DENY)
+
+
+_trace_pos = 0
+
+
+def watch_trace():
+    """Следим за трассой AnyDesk: подключение/отключение проверяющего."""
+    global _trace_pos
+    try:
+        size = os.path.getsize(TRACE)
+    except OSError:
+        return
+    if _trace_pos == 0 or size < _trace_pos:
+        _trace_pos = size
+        return
+    with open(TRACE, "rb") as f:
+        f.seek(_trace_pos)
+        chunk = f.read().decode("utf-8", "replace")
+        _trace_pos = f.tell()
+    for line in chunk.splitlines():
+        low = line.lower()
+        if "incoming" in low or "accepted" in low or "session" in low:
+            log(f"trace: {line[-200:]}")
+        with lock:
+            if S["state"] == "idle":
+                continue
+            if re.search(r"(session (was )?(started|accepted)|accepting|is now connected|incoming session.*accepted)", low):
+                S["connected"] = True
+                S["was_connected"] = True
+            if re.search(r"(session (was )?(closed|ended|stopped)|disconnected|session finished)", low):
+                S["connected"] = False
+
+
+def janitor():
+    while True:
+        time.sleep(2)
+        try:
+            watch_trace()
+            with lock:
+                st, since, was = S["state"], S["since"], S["was_connected"]
+                conn = S["connected"]
+            if st == "idle":
+                continue
+            if was and not conn:
+                reset("проверяющий отключился")
+            elif not was and time.time() - since > RESERVE_TTL:
+                reset("резерв истёк, никто не подключился")
+        except Exception as e:
+            log(f"janitor: {e}")
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _auth(self):
+        if not TOKEN:
+            return True
+        return self.headers.get("authorization", "") == f"Bearer {TOKEN}"
+
+    def _body(self):
+        n = int(self.headers.get("content-length") or 0)
+        if not n:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n))
+        except Exception:
+            return {}
+
+    def do_GET(self):
+        if not self._auth():
+            return self._send(401, {"error": "auth"})
+        if self.path.startswith("/status"):
+            with lock:
+                snap = dict(S)
+            return self._send(200, dict(snap, anydesk=anydesk_id(0)))
+        self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        if not self._auth():
+            return self._send(401, {"error": "auth"})
+        b = self._body()
+        if self.path == "/reserve":
+            with lock:
+                if S["state"] != "idle":
+                    return self._send(409, {"error": "busy", "username": S["username"], "state": S["state"]})
+                S.update(state="reserved", username=str(b.get("username", "")), since=time.time(),
+                         connected=False, was_connected=False)
+            set_access(ACCESS_ALLOW)
+            return self._send(200, {"ok": True, "anydesk": anydesk_id()})
+        if self.path == "/join":
+            with lock:
+                if S["state"] == "idle":
+                    return self._send(409, {"error": "not reserved"})
+            host, port = str(b.get("host", "")), int(b.get("port", 0))
+            if not host or not port:
+                return self._send(400, {"error": "host/port"})
+            pid = start_game(host, port)
+            with lock:
+                S.update(state="joined", game_pid=pid)
+            return self._send(200, {"ok": True})
+        if self.path == "/end":
+            reset("по команде фермы")
+            return self._send(200, {"ok": True})
+        self._send(404, {"error": "not found"})
+
+
+def main():
+    set_access(ACCESS_DENY)
+    threading.Thread(target=janitor, daemon=True).start()
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), H)
+    signal.signal(signal.SIGTERM, lambda *a: (reset("SIGTERM"), os._exit(0)))
+    log(f"desk-agent слушает :{PORT}, anydesk={anydesk_id()}")
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

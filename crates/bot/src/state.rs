@@ -56,6 +56,8 @@ pub struct BotState {
     pub equalizing: bool,
     /// Приказ орка: перевести деньги другому боту (выравнивание балансов).
     pub pending_peer_pay: Option<(String, i64)>,
+    /// Текст, который оркестратор попросил сказать в чат (`OrchCmd::Say`).
+    pub pending_say: Option<String>,
     pub need_sell_price: Option<f64>,
 
     pub listings: ListingMemory,
@@ -317,6 +319,7 @@ impl BotState {
             sell_full: false,
             equalizing: false,
             pending_peer_pay: None,
+            pending_say: None,
             need_sell_price: None,
 
             listings: ListingMemory::default(),
@@ -527,6 +530,9 @@ impl BotState {
                 if !on {
                     self.park_hub_sent = None;
                 }
+            }
+            OrchCmd::Say { text } => {
+                self.pending_say = Some(text);
             }
             OrchCmd::Other => {}
         }

@@ -3,6 +3,10 @@ name = "view"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+name = "view"
+path = "src/lib.rs"
+
 [[bin]]
 name = "botview"
 path = "src/main.rs"

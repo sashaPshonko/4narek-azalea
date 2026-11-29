@@ -40,6 +40,7 @@
 //! (привязки нет, перерыва нет).
 
 mod config;
+mod desk;
 mod listing_store;
 mod mynick;
 mod schedule;
@@ -97,6 +98,8 @@ struct BotRuntime {
     on_anarchy: bool,
     banned: bool,
     manual_stop: bool,
+    /// Управление у человека на desk-хосте (проверка читов): логика бота остановлена, респавн заблокирован.
+    desk: bool,
     unstable_until: Option<std::time::Instant>,
     pricing_edges: std::collections::VecDeque<std::time::Instant>,
     last_pricing_ok: bool,
@@ -191,6 +194,8 @@ struct OrchState {
     early_wake: HashMap<String, u64>,
     /// Воркеры, которым отправлен Park{on:true} (стоят в хабе на перерыве).
     parked: std::collections::HashSet<String>,
+    /// Передача управления человеку при проверке читов (`desk.json`); `None` — выключено.
+    desk: Option<Arc<desk::Desk>>,
 }
 
 type GoTx = mpsc::UnboundedSender<Value>;
@@ -466,6 +471,7 @@ async fn main() -> Result<()> {
         flush_waiting: std::collections::HashSet::new(),
         early_wake: HashMap::new(),
         parked: std::collections::HashSet::new(),
+        desk: desk::Desk::load(&farm_root),
     }));
 
     tokio::spawn(go_ws_loop(state.clone(), go_tx.clone(), go_rx, ws_url));
@@ -1169,6 +1175,7 @@ fn load_bots(
                 on_anarchy: false,
                 banned,
                 manual_stop: banned,
+                desk: false,
                 unstable_until: None,
                 pricing_edges: std::collections::VecDeque::new(),
                 last_pricing_ok: false,
@@ -1348,6 +1355,10 @@ async fn spawn_worker(
         }
         let (banned, manual_stop, spawning) = {
             let rt = g.bots.get(&username).context("unknown bot")?;
+            if rt.desk {
+                info!("{username}: управление у человека (desk) — spawn skip");
+                return Ok(());
+            }
             (rt.banned, rt.manual_stop, rt.spawning)
         };
         if banned || manual_stop {
@@ -2042,6 +2053,8 @@ async fn handle_worker_line(
                     "reason": msg.reason.as_deref().unwrap_or(""),
                 }),
             )?;
+            // передать управление человеку на desk-хосте (если включено в desk.json)
+            desk::on_staff_check(state.clone(), username.to_string());
         }
         "my_nick_seen" => {
             let nick = msg

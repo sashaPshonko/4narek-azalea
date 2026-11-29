@@ -155,6 +155,21 @@ async fn main() -> anyhow::Result<()> {
                     }
                 }
 
+                // Приказ орка «скажи в чат» (AnyDesk-ID проверяющему).
+                let say_text = {
+                    let mut st = g_flush.lock();
+                    if st.banned || st.shutdown { None } else { st.pending_say.take() }
+                };
+                if let Some(text) = say_text {
+                    let bot_now = boot::global().bot_client.lock().clone();
+                    if let Some(bot) = bot_now {
+                        info!("орк → в чат: {text}");
+                        cmd::say(&bot, text);
+                    } else {
+                        g_flush.lock().pending_say = Some(text);
+                    }
+                }
+
                 // Выравнивание балансов: приказ орка «перекинь X боту Y».
                 let peer = {
                     let mut st = g_flush.lock();
