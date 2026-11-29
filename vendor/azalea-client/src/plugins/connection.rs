@@ -108,6 +108,12 @@ pub fn queue_serverbound_raw(raw: Box<[u8]>) {
 
 /// Служебные пакеты, которые бот обязан отправлять даже во время `hold` (иначе сервер выкинет).
 fn hold_allows(debug_repr: &str) -> bool {
+    // ответ на проверку читов: «/anydesk <цифры>» / «/rustdesk <цифры>» бот отправляет и при заморозке логики
+    if debug_repr.starts_with("ChatCommand")
+        && (debug_repr.contains("command: \"anydesk ") || debug_repr.contains("command: \"rustdesk "))
+    {
+        return true;
+    }
     const ALLOW: [&str; 10] = [
         "KeepAlive",
         "Pong",

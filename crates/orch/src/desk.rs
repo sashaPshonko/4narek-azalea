@@ -19,7 +19,7 @@
 //! `{"enabled": true, "url": "http://31.128.44.210:7700", "token": "...", "farm_host": "45.12.75.51",
 //!   "port_base": 26100, "max_session_s": 3600}`
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::Path, sync::Arc, time::{Duration, Instant}};
 
 use anyhow::{Context, Result, anyhow};
 use ipc::OrchCmd;
@@ -75,7 +75,13 @@ pub struct Desk {
     log_dir: std::path::PathBuf,
     /// Ник бота, которым сейчас занят desk (одна проверка за раз — AnyDesk один).
     active: Mutex<Option<String>>,
+    /// Сессии по нику: `None` — идёт/ждёт очереди (повторный вызов игнорируем), `Some(t)` — закончилась в момент
+    /// `t` (повторы в течение `COOLDOWN_S` игнорируем: сервер повторяет сообщение о проверке каждые несколько секунд).
+    sessions: Mutex<HashMap<String, Option<Instant>>>,
 }
+
+/// После завершённой передачи повторные сообщения о проверке для того же бота игнорируются столько секунд.
+const COOLDOWN_S: u64 = 90;
 
 impl Desk {
     pub fn load(farm_root: &Path) -> Option<Arc<Desk>> {
@@ -96,6 +102,7 @@ impl Desk {
             cfg,
             log_dir: farm_root.join("desk-log"),
             active: Mutex::new(None),
+            sessions: Mutex::new(HashMap::new()),
         }))
     }
 }
@@ -147,8 +154,32 @@ fn start(state: Arc<Mutex<OrchState>>, username: String, say: bool) {
     tokio::spawn(async move {
         let desk = { state.lock().await.desk.clone() };
         let Some(desk) = desk else { return };
-        if let Err(e) = run_session(state, desk, username.clone(), say).await {
-            warn!("desk {username}: {e:#}");
+        // повтор того же вызова (сервер шлёт сообщение снова и снова) — игнорируем: сессия уже идёт / ждёт очереди /
+        // только что закончилась
+        {
+            let mut m = desk.sessions.lock().await;
+            match m.get(&username) {
+                Some(None) => return,
+                Some(Some(t)) if t.elapsed() < Duration::from_secs(COOLDOWN_S) => return,
+                _ => {}
+            }
+            m.insert(username.clone(), None);
+        }
+        let res = run_session(state.clone(), desk.clone(), username.clone(), say).await;
+        let handled = match &res {
+            Ok(h) => *h,
+            Err(e) => {
+                warn!("desk {username}: {e:#}");
+                false
+            }
+        };
+        {
+            let mut m = desk.sessions.lock().await;
+            if handled {
+                m.insert(username.clone(), Some(Instant::now())); // пауза на повторы
+            } else {
+                m.remove(&username); // передачи не было — следующий вызов можно обработать сразу
+            }
         }
     });
 }
@@ -195,7 +226,8 @@ pub fn spawn_trigger_watcher(state: Arc<Mutex<OrchState>>, farm_root: std::path:
     });
 }
 
-async fn run_session(state: Arc<Mutex<OrchState>>, desk: Arc<Desk>, username: String, say: bool) -> Result<()> {
+/// `Ok(true)` — управление передавалось человеку; `Ok(false)`/`Err` — передачи не было.
+async fn run_session(state: Arc<Mutex<OrchState>>, desk: Arc<Desk>, username: String, say: bool) -> Result<bool> {
     // одна проверка за раз (AnyDesk один): вторая ждёт очереди, пока первая не закончится (до QUEUE_WAIT_S)
     let queued_at = std::time::Instant::now();
     loop {
@@ -207,12 +239,19 @@ async fn run_session(state: Arc<Mutex<OrchState>>, desk: Arc<Desk>, username: St
             }
             if queued_at.elapsed() > Duration::from_secs(QUEUE_WAIT_S) {
                 warn!("desk занят ботом {:?} дольше {QUEUE_WAIT_S} с — {username} без передачи управления", a.as_ref());
-                return Ok(());
+                drop(a);
+                // бот мог быть заморожен с первого сообщения о проверке — отпускаем
+                let _ = crate::send_cmd_to(&state, &username, &OrchCmd::DeskRelease).await;
+                return Ok(false);
             }
         }
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
     let res = session_inner(&state, &desk, &username, say).await;
+    if !matches!(res, Ok(true)) {
+        // передачи не было — снимаем заморозку, которую воркер включил по первому сообщению о проверке
+        let _ = crate::send_cmd_to(&state, &username, &OrchCmd::DeskRelease).await;
+    }
     // что бы ни случилось — отпускаем desk и возвращаем бота в работу
     {
         let mut g = state.lock().await;
@@ -232,7 +271,7 @@ async fn run_session(state: Arc<Mutex<OrchState>>, desk: Arc<Desk>, username: St
     res
 }
 
-async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username: &str, say: bool) -> Result<()> {
+async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username: &str, say: bool) -> Result<bool> {
     let cfg = &desk.cfg;
     let idx = {
         let g = state.lock().await;
@@ -256,7 +295,7 @@ async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username
         }
         if code == 409 {
             warn!("desk {username}: AnyDesk занят ({v}) дольше {QUEUE_WAIT_S} с — проверка идёт без передачи управления");
-            return Ok(());
+            return Ok(false);
         }
         return Err(anyhow!("reserve → {code} {v}"));
     };
@@ -303,7 +342,7 @@ async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username
         }
         other => warn!("desk {username}: /end → {other:?}"),
     }
-    result
+    result.map(|_| true) // передача состоялась (даже если закончилась по таймауту/смерти воркера — это обрабатывает run_session)
 }
 
 /// Ждём, пока идёт проверка: прокси жив, воркер жив, desk-агент занят.

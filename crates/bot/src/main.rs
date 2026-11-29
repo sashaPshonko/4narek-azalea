@@ -183,7 +183,7 @@ async fn main() -> anyhow::Result<()> {
                     let bot_now = boot::global().bot_client.lock().clone();
                     if let Some(bot) = bot_now {
                         info!("орк → в чат: {text}");
-                        cmd::say(&bot, text);
+                        bot.chat(text.clone()); // мимо cmd::say: тот молчит при заморозке; фильтр hold пропускает /anydesk
                     } else {
                         g_flush.lock().pending_say = Some(text);
                     }
@@ -823,6 +823,7 @@ fn handle_chat(bot: &Client, text: &str) {
 
     if is_staff_check_text(text) {
         warn!("проверка читов → Go");
+        desk::pre_hold();
         emit(&WorkerMsg {
             name: "staff_check".into(),
             username: Some(user.clone()),

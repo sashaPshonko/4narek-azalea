@@ -42,6 +42,10 @@ ACCESS_KEY = "ad.security.interactive_access"
 # посторонние запросы без резерва сбрасываются кликом Dismiss.
 ACCESS_ASK = os.environ.get("DESK_ACCESS_ASK", "1")
 GRACE = int(os.environ.get("DESK_GRACE", "0"))  # пауза перед завершением после отключения проверяющего, с (0 — сразу: без нашего Accept он не вернётся)
+ROTATE = os.environ.get("DESK_ROTATE_ID", "1") == "1"   # после каждой проверки менять AnyDesk-ID
+IDENT_FILES = ["/etc/anydesk/service.conf", "/etc/anydesk/system.conf",
+               f"/home/{os.environ.get('DESK_MC_USER', 'mc')}/.anydesk/service.conf",
+               f"/home/{os.environ.get('DESK_MC_USER', 'mc')}/.anydesk/system.conf"]
 FAST_WAIT = float(os.environ.get("DESK_FAST_WAIT", "7"))  # быстрый заход в живом клиенте не удался за N с — полный перезапуск
 LAUNCH_WAIT = int(os.environ.get("DESK_LAUNCH_WAIT", "75"))  # Minecraft грузится ~30 с: после запуска ждём, не дёргаем
 TRACE = "/var/log/anydesk.trace"
@@ -132,6 +136,46 @@ def ensure_access_mode():
         anydesk_id()
     except Exception as e:
         log(f"ensure_access_mode: {e}")
+
+
+_rot_lock = threading.Lock()
+
+
+def rotate_id():
+    """Новый AnyDesk-ID: сервис останавливается, файлы идентичности установки (service.conf/system.conf)
+    удаляются, режим «показать запрос» записывается заново, сервис стартует — AnyDesk регистрирует установку как
+    новую и выдаёт другой ID. ТОЛЬКО когда нет проверки (резерва). Возвращает новый ID или None."""
+    if not _rot_lock.acquire(blocking=False):
+        return None
+    try:
+        with lock:
+            if S["state"] != "idle":
+                log("смена ID пропущена: идёт проверка")
+                return None
+        old = anydesk_id(0)
+        log(f"смена AnyDesk-ID (был {old})")
+        subprocess.run(["systemctl", "stop", "anydesk"], timeout=30)
+        subprocess.run(["pkill", "-u", MC_USER, "-x", "anydesk"], timeout=10)
+        time.sleep(1)
+        for f in IDENT_FILES:
+            try:
+                os.remove(f)
+            except FileNotFoundError:
+                pass
+        try:
+            open(ANYDESK_CONF, "w").write(f"{ACCESS_KEY}={ACCESS_ASK}\n")  # режим сразу, без второго перезапуска
+        except OSError as e:
+            log(f"system.conf: {e}")
+        subprocess.run(["systemctl", "start", "anydesk"], timeout=30)
+        new = anydesk_id(60)
+        ensure_frontend()
+        if new and new != old:
+            log(f"AnyDesk-ID: {old} → {new}")
+        else:
+            log(f"AnyDesk-ID не изменился ({old} → {new or 'нет'})")
+        return new
+    finally:
+        _rot_lock.release()
 
 
 def kill_game():
@@ -299,6 +343,9 @@ def reset(reason):
             except Exception:
                 pass
     kill_game()
+    if ROTATE and d:
+        # проверка закончилась — готовим новый ID к следующей (в фоне; /reserve дождётся окончания смены)
+        threading.Thread(target=rotate_id, daemon=True).start()
 
 
 def _request_window():
@@ -515,6 +562,9 @@ class H(BaseHTTPRequestHandler):
                     return self._send(409, {"error": "busy", "username": S["username"], "state": S["state"]})
                 S.update(state="reserved", username=str(b.get("username", "")), since=time.time(),
                          connected=False, was_connected=False)
+            # идёт смена ID после прошлой проверки — дождёмся (≈20 с), иначе отдали бы старый ID
+            if _rot_lock.acquire(timeout=90):
+                _rot_lock.release()
             ensure_frontend()
             start_session_artifacts(S["username"])
             return self._send(200, {"ok": True, "anydesk": anydesk_id()})
@@ -530,6 +580,9 @@ class H(BaseHTTPRequestHandler):
                 S.update(state="joined", game_pid=pid, host=host, port=port, joined_at=time.time(),
                          game_ok_at=0.0, rejoins=0)
             return self._send(200, {"ok": True})
+        if self.path == "/rotate":
+            new = rotate_id()
+            return self._send(200 if new else 409, {"anydesk": new or "", "error": "" if new else "идёт проверка или смена"})
         if self.path == "/end":
             # завершаем только СВОЮ сессию: ферма передаёт ник (иначе конец одной проверки обрывал бы следующую)
             who = str(b.get("username", ""))
