@@ -659,6 +659,10 @@ impl BotState {
     }
 
     pub fn sale_blocked_by_reset_now(&self) -> bool {
+        // env SELL_NO_RESET_BLOCK: продажа не ждёт скорый сброс витрины (эксперимент на 503)
+        if std::env::var_os("SELL_NO_RESET_BLOCK").is_some() {
+            return false;
+        }
         sale_blocked_by_reset_lots(
             self.last_storage_reset.elapsed(),
             self.last_reset_click_at.map(|t| t.elapsed()),
