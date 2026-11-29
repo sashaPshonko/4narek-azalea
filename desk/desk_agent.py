@@ -23,6 +23,7 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import threading
 import time
@@ -43,7 +44,7 @@ ACCESS_KEY = "ad.security.interactive_access"
 ACCESS_ASK = os.environ.get("DESK_ACCESS_ASK", "1")
 GRACE = int(os.environ.get("DESK_GRACE", "180"))  # сколько ждём возвращения проверяющего после отключения, с
 REJOIN_AFTER = int(os.environ.get("DESK_REJOIN_AFTER", "8"))  # клиент Minecraft без соединения дольше N с — заходим заново
-FIRST_JOIN_WAIT = int(os.environ.get("DESK_FIRST_JOIN_WAIT", "120"))
+LAUNCH_WAIT = int(os.environ.get("DESK_LAUNCH_WAIT", "75"))  # Minecraft грузится ~30 с: после запуска ждём, не дёргаем
 TRACE = "/var/log/anydesk.trace"
 SESSIONS_DIR = os.environ.get("DESK_SESSIONS", "/home/mc/desk/sessions")
 SCREEN = os.environ.get("DESK_SCREEN", "1920x1080")
@@ -61,7 +62,7 @@ S = {
     "port": 0,
     "disc_at": 0.0,      # когда проверяющий отключился (для паузы перед завершением)
     "game_ok_at": 0.0,   # когда клиент Minecraft в последний раз был на прокси
-    "game_seen": False,
+    "launched_at": 0.0,  # когда игру запускали в последний раз
     "joined_at": 0.0,
     "rejoins": 0,
     "last_rejoin": 0.0,
@@ -142,6 +143,16 @@ def game_running():
     return subprocess.run(["pgrep", "-u", MC_USER, "-f", "net.minecraft"], capture_output=True).returncode == 0
 
 
+def port_open(host, port):
+    """Порт бота на ферме принимает соединения (бот жив и держит передачу). Закрыт — бот слетел, клиенту
+    заходить некуда."""
+    try:
+        socket.create_connection((host, port), timeout=3).close()
+        return True
+    except OSError:
+        return False
+
+
 def game_connected(host, port):
     """Клиент Minecraft сейчас соединён с прокси фермы (ESTABLISHED до host:port)."""
     try:
@@ -158,6 +169,8 @@ def start_game(host, port):
     cmd = ["runuser", "-u", MC_USER, "--", "env", env, "bash", LAUNCH, f"{host}:{port}"]
     p = subprocess.Popen(cmd, stdout=open("/tmp/desk-game.log", "ab"), stderr=subprocess.STDOUT, start_new_session=True)
     log(f"game start → {host}:{port} pid={p.pid}")
+    with lock:
+        S["launched_at"] = time.time()
     return p.pid
 
 
@@ -195,7 +208,7 @@ def reset(reason):
         log(f"end ({reason}) was_connected={S['was_connected']}")
         d = S["dir"]
         S.update(state="idle", username="", since=0.0, connected=False, was_connected=False, game_pid=0, dir="",
-                 host="", port=0, disc_at=0.0, game_ok_at=0.0, game_seen=False, joined_at=0.0, rejoins=0, last_rejoin=0.0)
+                 host="", port=0, disc_at=0.0, game_ok_at=0.0, launched_at=0.0, joined_at=0.0, rejoins=0, last_rejoin=0.0)
     stop_recording()
     if d:
         try:
@@ -332,12 +345,19 @@ def janitor():
                 if game_connected(host, port):
                     with lock:
                         S["game_ok_at"] = now
-                        S["game_seen"] = True
                 else:
                     with lock:
-                        base = S["game_ok_at"] or S["joined_at"]
-                        limit = REJOIN_AFTER if S["game_seen"] else FIRST_JOIN_WAIT
-                        due = now - base > limit and now - S["last_rejoin"] > 10 and S["rejoins"] < 40
+                        ok_at, launched = S["game_ok_at"], S["launched_at"]
+                        # был на прокси уже после последнего запуска — оборвался: ждём недолго;
+                        # ещё не заходил с этого запуска — даём игре загрузиться
+                        limit = REJOIN_AFTER if ok_at > launched else LAUNCH_WAIT
+                        due = now - max(ok_at, launched) > limit and now - S["last_rejoin"] > 10 and S["rejoins"] < 40
+                    if due and not port_open(host, port):
+                        # слетел сам бот (порт закрыт) — клиент не перезаходит; ферма завершит сессию
+                        if now - S.get("noport_log", 0) > 60:
+                            S["noport_log"] = now
+                            log("порт бота закрыт (бот слетел) — клиент не перезаходит")
+                        due = False
                     if due:
                         with lock:
                             S["rejoins"] += 1
@@ -409,7 +429,7 @@ class H(BaseHTTPRequestHandler):
             pid = start_game(host, port)
             with lock:
                 S.update(state="joined", game_pid=pid, host=host, port=port, joined_at=time.time(),
-                         game_ok_at=0.0, game_seen=False, rejoins=0)
+                         game_ok_at=0.0, rejoins=0)
             return self._send(200, {"ok": True})
         if self.path == "/end":
             # завершаем только СВОЮ сессию: ферма передаёт ник (иначе конец одной проверки обрывал бы следующую)

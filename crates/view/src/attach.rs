@@ -331,11 +331,20 @@ impl Hub {
         }
     }
 
-    /// Бот потерял соединение: оборвать клиента.
+    /// Бот потерял соединение с сервером: оборвать клиента и закрыть порт (клиент за мёртвым ботом не заходит —
+    /// показывать нечего, а кэш уже устарел). Пауза логики (`hold`) снимет оркестратор.
     pub fn on_bot_disconnected(&self) {
+        if let Some(t) = self.task.lock().take() {
+            t.abort();
+        }
         let mut g = self.inner.lock();
         if let Some(v) = g.viewer.take() {
             let _ = v.tx.send(Live::Closed);
+        }
+        g.cache.clear();
+        g.cache.profile = None;
+        if let Some(l) = &g.log {
+            l.write("sys", "bot_disconnected", json!({}));
         }
     }
 

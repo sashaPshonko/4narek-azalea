@@ -644,6 +644,8 @@ async fn handle(bot: Client, event: Event, state: HandleState) -> anyhow::Result
         }
         Event::ConnectionFailed(err) => health::on_connection_failed(err),
         Event::Disconnect(reason) => {
+            // бот вылетел с сервера: клиент проверяющего не перезаходит, порт закрываем
+            view::attach::install().on_bot_disconnected();
             auth::on_new_connection();
             g.state.lock().sidebar_balance = None;
             let r = format!("{reason:?}");
