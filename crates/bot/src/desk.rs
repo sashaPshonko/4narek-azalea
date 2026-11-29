@@ -18,9 +18,15 @@ fn current_pos() -> Option<PosRot> {
 }
 
 /// Начало передачи: слушаем `port`, лог сессии — в `log_path`.
-pub fn begin(hub: &Arc<Hub>, username: &str, port: u16, log_path: &str) {
+pub fn begin(hub: &Arc<Hub>, username: &str, port: u16, log_path: &str, allow: &str) {
     let provider: Arc<dyn Fn() -> Option<PosRot> + Send + Sync> = Arc::new(current_pos);
-    match hub.begin(format!("0.0.0.0:{port}"), PathBuf::from(log_path), username.to_string(), provider) {
+    match hub.begin(
+        format!("0.0.0.0:{port}"),
+        PathBuf::from(log_path),
+        username.to_string(),
+        provider,
+        (!allow.is_empty()).then(|| allow.to_string()),
+    ) {
         Ok(()) => info!("desk: управление передано (порт {port}), бот остаётся в игре"),
         Err(e) => warn!("desk: не удалось начать передачу: {e:#}"),
     }

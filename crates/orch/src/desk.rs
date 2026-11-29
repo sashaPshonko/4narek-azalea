@@ -232,7 +232,8 @@ async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username
             rt.desk = true;
         }
     }
-    let attach = OrchCmd::DeskAttach { port, log: dir.join("server.jsonl").to_string_lossy().into_owned() };
+    let allow = url::Url::parse(&cfg.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    let attach = OrchCmd::DeskAttach { port, log: dir.join("server.jsonl").to_string_lossy().into_owned(), allow };
     crate::send_cmd_to(state, username, &attach).await?;
     info!("desk {username}: управление передано, бот остаётся в игре (порт {port}, логи {})", dir.display());
 

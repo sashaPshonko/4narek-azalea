@@ -347,6 +347,7 @@ impl Hub {
         log_path: PathBuf,
         username: String,
         pos: Arc<dyn Fn() -> Option<PosRot> + Send + Sync>,
+        allow: Option<String>,
     ) -> Result<()> {
         let log = PacketLog::open(&log_path)?;
         {
@@ -358,7 +359,7 @@ impl Hub {
         azalea_client::connection::set_hold(true);
         let hub = self.clone();
         let task = tokio::spawn(async move {
-            if let Err(e) = hub.serve(addr, log, username, pos).await {
+            if let Err(e) = hub.serve(addr, log, username, pos, allow).await {
                 warn!("attach: {e:#}");
             }
         });
@@ -393,12 +394,20 @@ impl Hub {
         log: PacketLog,
         username: String,
         pos: Arc<dyn Fn() -> Option<PosRot> + Send + Sync>,
+        allow: Option<String>,
     ) -> Result<()> {
         let listener = TcpListener::bind(&addr).await?;
         info!("attach: слушаю {addr} (бот {username} остаётся в игре, hold включён)");
         let mut sessions: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
         loop {
             let (stream, peer) = listener.accept().await?;
+            if let Some(ip) = &allow {
+                if peer.ip().to_string() != *ip {
+                    warn!("attach: чужой адрес {peer} отклонён (разрешён только {ip})");
+                    log.write("sys", "rejected_peer", json!({ "peer": peer.to_string() }));
+                    continue;
+                }
+            }
             if !sessions.is_empty() {
                 sessions.abort_all();
                 while sessions.join_next().await.is_some() {}

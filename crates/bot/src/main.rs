@@ -164,9 +164,9 @@ async fn main() -> anyhow::Result<()> {
                         let mut st = g_flush.lock();
                         (st.pending_desk_attach.take(), std::mem::take(&mut st.pending_desk_release))
                     };
-                    if let Some((port, log)) = attach {
+                    if let Some((port, log, allow)) = attach {
                         let name = g_flush.lock().username.clone();
-                        desk::begin(&view::attach::install(), &name, port, &log);
+                        desk::begin(&view::attach::install(), &name, port, &log, &allow);
                     }
                     if release {
                         desk::end(&view::attach::install());

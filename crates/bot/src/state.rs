@@ -59,7 +59,7 @@ pub struct BotState {
     /// Текст, который оркестратор попросил сказать в чат (`OrchCmd::Say`).
     pub pending_say: Option<String>,
     /// Команды оркестратора про передачу управления человеку (`OrchCmd::DeskAttach` / `DeskRelease`).
-    pub pending_desk_attach: Option<(u16, String)>,
+    pub pending_desk_attach: Option<(u16, String, String)>,
     pub pending_desk_release: bool,
     pub need_sell_price: Option<f64>,
 
@@ -539,8 +539,8 @@ impl BotState {
             OrchCmd::Say { text } => {
                 self.pending_say = Some(text);
             }
-            OrchCmd::DeskAttach { port, log } => {
-                self.pending_desk_attach = Some((port, log));
+            OrchCmd::DeskAttach { port, log, allow } => {
+                self.pending_desk_attach = Some((port, log, allow));
             }
             OrchCmd::DeskRelease => {
                 self.pending_desk_release = true;
