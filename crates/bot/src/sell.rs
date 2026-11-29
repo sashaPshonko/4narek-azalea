@@ -694,11 +694,11 @@ async fn pay_my_nick_remaining(
         return;
     }
     let ms = 500 + (rand::random::<u64>() % 501);
-    tokio::time::sleep(Duration::from_millis(ms)).await;
+    crate::pause::sleep(Duration::from_millis(ms)).await;
     if !cmd::pay(bot, &my_nick, amount) {
         return;
     }
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    crate::pause::sleep(Duration::from_millis(1500)).await;
 }
 
 /// `/pay` **дважды** — FunTime требует подтверждения. Первая команда
@@ -720,13 +720,13 @@ pub(crate) async fn pay_once(bot: &Client, state: &Arc<Mutex<BotState>>, to: &st
         return;
     }
     let ms = 500 + (rand::random::<u64>() % 501);
-    tokio::time::sleep(Duration::from_millis(ms)).await;
+    crate::pause::sleep(Duration::from_millis(ms)).await;
     // Вторая — подтверждение (FunTime).
     if !cmd::pay(bot, to, amount) {
         return;
     }
     // Пауза, чтобы сервер обработал обе команды.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    crate::pause::sleep(Duration::from_millis(1500)).await;
 }
 
 async fn wait_sell_ack(state: &Arc<Mutex<BotState>>, timeout: Duration) -> SellAck {
@@ -787,7 +787,7 @@ async fn fill_hotbar_from_backpack(bot: &Client, boot: &BotBoot, state: &Arc<Mut
     }
     if let Some(h) = handle {
         // от последнего клика до закрытия у живого игрока ≈0,5 с (записи бот-вью)
-        tokio::time::sleep(std::time::Duration::from_millis(350 + rand::random::<u64>() % 500)).await;
+        crate::pause::sleep(std::time::Duration::from_millis(350 + rand::random::<u64>() % 500)).await;
         drop(h); // ContainerClose 0 — один раз на всю раскладку
     }
 }

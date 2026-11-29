@@ -5,6 +5,10 @@ use tracing::info;
 
 pub fn say(bot: &Client, text: impl AsRef<str>) {
     let text = text.as_ref();
+    if crate::pause::on() {
+        // проверка читов: логика бота стоит, команды не отправляем и не логируем
+        return;
+    }
     if crate::health::is_dead() {
         // Воркер объявлен мёртвым (связь потеряна): в чат не пишем, процесс скоро перезапустится.
         return;

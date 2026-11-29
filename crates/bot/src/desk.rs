@@ -27,7 +27,18 @@ pub fn begin(hub: &Arc<Hub>, username: &str, port: u16, log_path: &str, allow: &
         provider,
         (!allow.is_empty()).then(|| allow.to_string()),
     ) {
-        Ok(()) => info!("desk: управление передано (порт {port}), бот остаётся в игре"),
+        Ok(()) => {
+            info!("desk: управление передано (порт {port}), бот остаётся в игре");
+            // страховка: если оркестратор не вернул управление (сбой), через 2 часа снимаем паузу сами
+            let hub = hub.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(2 * 3600)).await;
+                if azalea_client::connection::is_hold() {
+                    warn!("desk: пауза держится 2 часа — снимаю сама");
+                    let _ = hub.end();
+                }
+            });
+        }
         Err(e) => warn!("desk: не удалось начать передачу: {e:#}"),
     }
 }

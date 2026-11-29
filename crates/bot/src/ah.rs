@@ -1151,7 +1151,7 @@ async fn wait_before_click(
         if left.is_zero() {
             return true;
         }
-        tokio::time::sleep(left.min(Duration::from_millis(100))).await;
+        crate::pause::sleep(left.min(Duration::from_millis(100))).await;
     }
 }
 
@@ -1321,7 +1321,7 @@ async fn await_buy_clearance(
             break;
         }
         let step = rand::thread_rng().gen_range(80..=150u64);
-        tokio::time::sleep(left.min(Duration::from_millis(step))).await;
+        crate::pause::sleep(left.min(Duration::from_millis(step))).await;
     }
     // последняя проверка уже после ожидания, как можно ближе к клику: только чужой владелец
     // или изменившийся лот останавливают
@@ -1387,7 +1387,7 @@ async fn wait_ah_gui_settle(
                 .min(left);
 
         if !chunk.is_zero() {
-            tokio::time::sleep(chunk).await;
+            crate::pause::sleep(chunk).await;
         }
 
         match safe_inv::try_id(bot) {

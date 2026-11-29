@@ -46,7 +46,7 @@ pub async fn wait_new_window(state: &Arc<Mutex<BotState>>, old_id: i32, timeout:
         if start.elapsed() >= timeout {
             return false;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        crate::pause::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -69,7 +69,7 @@ async fn wait_reset_moment(bot: &Client, state: &Arc<Mutex<BotState>>, win_id: i
         if state.lock().shutdown || crate::safe_inv::try_id(bot) != Some(win_id) {
             return false;
         }
-        tokio::time::sleep(left.min(Duration::from_millis(100))).await;
+        crate::pause::sleep(left.min(Duration::from_millis(100))).await;
     }
 }
 
@@ -92,7 +92,7 @@ async fn handle_storage_inner(
     state: &Arc<Mutex<BotState>>,
 ) -> StorageResult {
     // Не человеческая пауза, а техническая: даём 150 мс на приход содержимого окна после открытия.
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    crate::pause::sleep(Duration::from_millis(150)).await;
 
     // id окна, на основании которого принимаем решения: все клики ниже проверяют, что оно всё ещё открыто.
     let win_id = match crate::safe_inv::try_id(bot) {
@@ -161,7 +161,7 @@ async fn handle_storage_inner(
                 if state.lock().last_reset_click_at.is_none() {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                crate::pause::sleep(Duration::from_millis(100)).await;
             }
             if state.lock().last_reset_click_at.is_some() {
                 warn!("хранилище → сброс витрины: подтверждения нет за {} с", RESET_CONFIRM_WAIT.as_secs());
@@ -681,7 +681,7 @@ async fn wait_storage_gui_settle(
             return GuiSettleResult::Changed;
         }
 
-        tokio::time::sleep(poll_interval).await;
+        crate::pause::sleep(poll_interval).await;
     }
 }
 

@@ -414,7 +414,7 @@ pub async fn handle_captcha_login(
             last_maps = last_maps.max(maps_snap.maps.len());
             last_seq = last_seq.max(maps_snap.seq);
             if attempt > 1 && maps_snap.seq <= min_map_seq {
-                tokio::time::sleep(Duration::from_millis(400)).await;
+                crate::pause::sleep(Duration::from_millis(400)).await;
                 continue;
             }
             let wall = pick_wall(&frames, &maps_snap);
@@ -422,7 +422,7 @@ pub async fn handle_captcha_login(
             if wall.len() >= MIN_FRAMES {
                 fingerprint = wall_fingerprint(&wall);
                 if prev_fp.as_ref() == Some(&fingerprint) && attempt > 1 {
-                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    crate::pause::sleep(Duration::from_millis(400)).await;
                     continue;
                 }
                 let origin = crate::anarchy::try_pos(bot).map(|p| (p.x, p.y, p.z));
@@ -451,7 +451,7 @@ pub async fn handle_captcha_login(
                     }
                 }
             }
-            tokio::time::sleep(Duration::from_millis(450)).await;
+            crate::pause::sleep(Duration::from_millis(450)).await;
         }
 
         let Some(png) = captured_png else {
@@ -489,7 +489,7 @@ pub async fn handle_captcha_login(
         }
         min_map_seq = seq_at_capture;
         warn!("капча wrong/timeout pred={pred}, retry");
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        crate::pause::sleep(Duration::from_millis(600)).await;
     }
     anyhow::bail!("капча не принята за 3 попытки")
 }
@@ -509,7 +509,7 @@ async fn wait_verdict(grace: Duration) -> bool {
             return true;
         }
         drop(st);
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        crate::pause::sleep(Duration::from_millis(100)).await;
     }
     true
 }

@@ -49,6 +49,7 @@ mod boot;
 mod captcha;
 mod cmd;
 mod delay;
+mod pause;
 mod desk;
 mod funtime_price;
 mod health;

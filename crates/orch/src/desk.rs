@@ -38,6 +38,10 @@ use crate::OrchState;
 pub struct DeskCfg {
     #[serde(default)]
     pub enabled: bool,
+    /// Тестовый режим: настоящие вызовы на проверку игнорируются (идут только в Go, как без desk),
+    /// передача запускается лишь файлом `desk-trigger`.
+    #[serde(default)]
+    pub trigger_only: bool,
     /// `http://host:port` desk-агента.
     pub url: String,
     #[serde(default)]
@@ -62,6 +66,9 @@ fn default_max_session() -> u64 {
 fn default_say_delay() -> u64 {
     4
 }
+
+/// Сколько секунд вторая проверка ждёт освобождения desk-хоста (первая обычно идёт несколько минут).
+const QUEUE_WAIT_S: u64 = 480;
 
 pub struct Desk {
     pub cfg: DeskCfg,
@@ -126,7 +133,14 @@ async fn http_json(cfg: &DeskCfg, method: &str, path: &str, body: Option<Value>)
 
 /// Бот получил вызов на проверку: запускаем передачу управления (в фоне, не блокирует разбор сообщений).
 pub fn on_staff_check(state: Arc<Mutex<OrchState>>, username: String) {
-    start(state, username, true);
+    tokio::spawn(async move {
+        let trigger_only = state.lock().await.desk.as_ref().map_or(false, |d| d.cfg.trigger_only);
+        if trigger_only {
+            info!("desk {username}: trigger_only — настоящий вызов идёт без передачи управления");
+            return;
+        }
+        start(state, username, true);
+    });
 }
 
 fn start(state: Arc<Mutex<OrchState>>, username: String, say: bool) {
@@ -162,13 +176,21 @@ pub fn spawn_trigger_watcher(state: Arc<Mutex<OrchState>>, farm_root: std::path:
 }
 
 async fn run_session(state: Arc<Mutex<OrchState>>, desk: Arc<Desk>, username: String, say: bool) -> Result<()> {
-    {
-        let mut a = desk.active.lock().await;
-        if let Some(who) = a.as_ref() {
-            warn!("desk занят ботом {who} — {username} без передачи управления");
-            return Ok(());
+    // одна проверка за раз (AnyDesk один): вторая ждёт очереди, пока первая не закончится (до QUEUE_WAIT_S)
+    let queued_at = std::time::Instant::now();
+    loop {
+        {
+            let mut a = desk.active.lock().await;
+            if a.is_none() {
+                *a = Some(username.clone());
+                break;
+            }
+            if queued_at.elapsed() > Duration::from_secs(QUEUE_WAIT_S) {
+                warn!("desk занят ботом {:?} дольше {QUEUE_WAIT_S} с — {username} без передачи управления", a.as_ref());
+                return Ok(());
+            }
         }
-        *a = Some(username.clone());
+        tokio::time::sleep(Duration::from_secs(3)).await;
     }
     let res = session_inner(&state, &desk, &username, say).await;
     // что бы ни случилось — отпускаем desk и возвращаем бота в работу
@@ -201,15 +223,23 @@ async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username
     };
     let port = cfg.port_base + idx as u16;
 
-    // 1. резерв AnyDesk
-    let (code, v) = http_json(cfg, "POST", "/reserve", Some(json!({ "username": username }))).await?;
-    if code == 409 {
-        warn!("desk {username}: AnyDesk занят ({v}) — проверка идёт без передачи управления");
-        return Ok(());
-    }
-    if code != 200 {
+    // 1. резерв AnyDesk (занят другим оркестратором — ждём очередь так же, как внутри одного)
+    let queued_at = std::time::Instant::now();
+    let v = loop {
+        let (code, v) = http_json(cfg, "POST", "/reserve", Some(json!({ "username": username }))).await?;
+        if code == 200 {
+            break v;
+        }
+        if code == 409 && queued_at.elapsed() < Duration::from_secs(QUEUE_WAIT_S) {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            continue;
+        }
+        if code == 409 {
+            warn!("desk {username}: AnyDesk занят ({v}) дольше {QUEUE_WAIT_S} с — проверка идёт без передачи управления");
+            return Ok(());
+        }
         return Err(anyhow!("reserve → {code} {v}"));
-    }
+    };
     let anydesk = v.get("anydesk").and_then(|x| x.as_str()).unwrap_or("").to_string();
     info!("desk {username}: резерв ok, AnyDesk {anydesk}");
 
@@ -241,7 +271,7 @@ async fn session_inner(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, username
 
     // 4. вернуть бота: логика продолжается с позиции человека; закрыть desk, забрать лог AnyDesk
     let _ = crate::send_cmd_to(state, username, &OrchCmd::DeskRelease).await;
-    match http_json(cfg, "POST", "/end", None).await {
+    match http_json(cfg, "POST", "/end", Some(json!({ "username": username }))).await {
         Ok((200, v)) => {
             if let Some(t) = v.get("anydesk_log").and_then(|x| x.as_str()) {
                 let _ = std::fs::write(dir.join("anydesk.log"), t);
@@ -289,8 +319,11 @@ async fn run_viewer_phase(state: &Arc<Mutex<OrchState>>, desk: &Arc<Desk>, usern
             return Err(anyhow!("воркер {username} завершился во время проверки"));
         }
         match http_json(cfg, "GET", "/status", None).await {
-            Ok((200, st)) if st.get("state").and_then(|s| s.as_str()) == Some("idle") => {
-                info!("desk {username}: desk-агент свободен — проверка окончена");
+            Ok((200, st))
+                if st.get("state").and_then(|s| s.as_str()) == Some("idle")
+                    || st.get("username").and_then(|s| s.as_str()).map_or(false, |u| u != username) =>
+            {
+                info!("desk {username}: desk-агент свободен или занят другим — проверка окончена");
                 return Ok(());
             }
             Ok(_) => {}

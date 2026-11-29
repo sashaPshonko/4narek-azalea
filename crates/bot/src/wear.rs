@@ -232,7 +232,7 @@ pub async fn equip_all(bot: &Client, state: &Arc<Mutex<BotState>>) {
 
     if touched {
         // у живого игрока от последнего клика до закрытия ≈0,5 с (записи бот-вью)
-        tokio::time::sleep(std::time::Duration::from_millis(350 + rand::random::<u64>() % 500)).await;
+        crate::pause::sleep(std::time::Duration::from_millis(350 + rand::random::<u64>() % 500)).await;
         safe_inv::close_player_inventory(bot);
     }
 

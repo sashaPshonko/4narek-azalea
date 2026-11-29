@@ -83,7 +83,7 @@ pub async fn drop_trash(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState
     }
 
     // от последнего клика до закрытия у живого игрока ≈0,5 с (записи бот-вью)
-    tokio::time::sleep(std::time::Duration::from_millis(350 + rand::random::<u64>() % 500)).await;
+    crate::pause::sleep(std::time::Duration::from_millis(350 + rand::random::<u64>() % 500)).await;
     drop(handle); // ContainerClose 0 — один раз на весь выброс
     dangerous
 }

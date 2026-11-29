@@ -378,7 +378,7 @@ async fn wait_window(bot: &Client, old_id: i32, secs: u64) -> bool {
     while start.elapsed() < Duration::from_secs(secs) {
         if let Some(id) = safe_inv::try_id(bot) {
             if id != 0 && id != old_id {
-                tokio::time::sleep(Duration::from_millis(500)).await;
+                crate::pause::sleep(Duration::from_millis(500)).await;
                 return true;
             }
         }
@@ -565,7 +565,7 @@ async fn fill_hotbar(bot: &Client) -> usize {
             for t in empty.iter().take(n) {
                 h.right_click(*t);
                 placed += 1;
-                tokio::time::sleep(Duration::from_millis(120 + (rand::random::<u64>() % 130))).await;
+                crate::pause::sleep(Duration::from_millis(120 + (rand::random::<u64>() % 130))).await;
             }
             if count > n {
                 delay::rnd("POLL").await;
@@ -576,7 +576,7 @@ async fn fill_hotbar(bot: &Client) -> usize {
     }
     if let Some(h) = handle {
         // от последнего клика до закрытия у живого игрока ≈0,5 с (записи бот-вью)
-        tokio::time::sleep(Duration::from_millis(350 + rand::random::<u64>() % 500)).await;
+        crate::pause::sleep(Duration::from_millis(350 + rand::random::<u64>() % 500)).await;
         drop(h); // ContainerClose 0 — один раз на всю раскладку
     }
     if placed == 0 {
@@ -725,7 +725,7 @@ async fn sell_batch(run: &mut Run, bot: &Client, n: usize) -> usize {
     };
     for i in 0..n {
         h.right_click(i);
-        tokio::time::sleep(Duration::from_millis(120 + (rand::random::<u64>() % 120))).await;
+        crate::pause::sleep(Duration::from_millis(120 + (rand::random::<u64>() % 120))).await;
     }
     if (stack as usize) > n {
         delay::rnd("POLL").await;
@@ -831,7 +831,7 @@ async fn wear_phase(run: &mut Run, bot: &Client) -> bool {
                 }
                 delay::rnd("POLL").await;
             }
-            tokio::time::sleep(Duration::from_millis(2500)).await;
+            crate::pause::sleep(Duration::from_millis(2500)).await;
             let _ = safe_inv::try_close(bot);
             delay::rnd("WINDOW_DELAY").await;
             crate::wear::equip_all(bot, &run.state).await;
@@ -852,7 +852,7 @@ async fn wear_phase(run: &mut Run, bot: &Client) -> bool {
                 return false;
             }
         }
-        tokio::time::sleep(Duration::from_millis(1200)).await;
+        crate::pause::sleep(Duration::from_millis(1200)).await;
     }
     let _ = safe_inv::try_close(bot);
     info!("инвиз → позорной брони за {} обновлений не нашлось, вернусь через {} с", run.cfg.armor_rolls, run.cfg.armor_retry_sec);
@@ -1156,7 +1156,7 @@ pub async fn run_loop(bot: Client, boot: Arc<BotBoot>, state: Arc<Mutex<BotState
                 run.last_buy_try = Instant::now();
                 continue;
             }
-            tokio::time::sleep(Duration::from_millis(1200)).await;
+            crate::pause::sleep(Duration::from_millis(1200)).await;
             if potions_in_inventory(&bot) != Some(0) {
                 continue;
             }

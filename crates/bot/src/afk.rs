@@ -300,6 +300,9 @@ fn generate(
 }
 
 async fn mouse_gesture(bot: &Client) {
+    if crate::pause::on() {
+        return; // проверка читов: логика бота стоит
+    }
     let lib = gestures();
     if lib.is_empty() {
         return;
@@ -332,6 +335,9 @@ async fn mouse_gesture(bot: &Client) {
     // ровный такт 50 мс: следующий тик считаем от старта, а не от конца прошлого sleep
     let started = Instant::now();
     for (k, (dy, dp)) in steps.iter().enumerate() {
+        if crate::pause::on() {
+            break;
+        }
         bot.set_direction(normalize_yaw(yaw + dy), clamp_pitch(pitch + dp));
         let at_ms = (TICK_MS * (k as u64 + 1)) as i64 + jitter_ms[k];
         tokio::time::sleep_until(started + Duration::from_millis(at_ms.max(1) as u64)).await;

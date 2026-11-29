@@ -183,7 +183,7 @@ pub async fn run_once(
                         afk::un_afk(&bot).await;
                         afk_next = Instant::now() + afk_poll_interval();
                     }
-                    tokio::time::sleep(PAYMENT_POLL).await;
+                    crate::pause::sleep(PAYMENT_POLL).await;
                 }
                 if !got {
                     warn!(
@@ -245,7 +245,7 @@ async fn finish(bot: &Client, boot: &BotBoot, reason: &str, paid: u32) {
     });
     info!("owner: owner_done reason={reason} paid={paid} → выход");
     let _ = bot.disconnect();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    crate::pause::sleep(Duration::from_millis(500)).await;
     std::process::exit(0);
 }
 
@@ -261,7 +261,7 @@ async fn refresh_owner_balance(bot: &Client, state: &Arc<Mutex<BotState>>) -> Op
         if state.lock().balance.is_some() {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        crate::pause::sleep(Duration::from_millis(200)).await;
     }
     let b = state.lock().balance;
     match b {
@@ -324,11 +324,11 @@ async fn do_pay_twice(bot: &Client, to: &str, amount: i64) -> bool {
         return false;
     }
     let ms = 500 + (rand::random::<u64>() % 501);
-    tokio::time::sleep(Duration::from_millis(ms)).await;
+    crate::pause::sleep(Duration::from_millis(ms)).await;
     if !cmd::pay(bot, to, amount) {
         return false;
     }
-    tokio::time::sleep(PAY_SETTLE).await;
+    crate::pause::sleep(PAY_SETTLE).await;
     true
 }
 

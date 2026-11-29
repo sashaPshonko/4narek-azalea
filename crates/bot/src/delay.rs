@@ -156,7 +156,7 @@ pub fn duration(key: &str) -> Duration {
 }
 
 pub async fn rnd(key: &str) {
-    tokio::time::sleep(duration(key)).await;
+    crate::pause::sleep(duration(key)).await;
 }
 
 /// Как old `rndPoll`: sleep кусками, abort → false.
@@ -168,7 +168,7 @@ pub async fn rnd_poll(key: &str, interval_ms: u64, mut should_abort: impl FnMut(
             return false;
         }
         let chunk = remaining.min(step);
-        tokio::time::sleep(Duration::from_millis(chunk)).await;
+        crate::pause::sleep(Duration::from_millis(chunk)).await;
         remaining = remaining.saturating_sub(chunk);
     }
     !should_abort()
@@ -185,7 +185,7 @@ pub async fn sell_gap() {
             rng.gen_range(300..1200)
         }
     };
-    tokio::time::sleep(Duration::from_millis(ms)).await;
+    crate::pause::sleep(Duration::from_millis(ms)).await;
 }
 
 /// Фиксированные константы ack/попыток из old (не в delay.json).

@@ -108,7 +108,7 @@ pub async fn wait_until_on_anarchy(
                 info!("перерыв → стою в хабе");
                 logged = true;
             }
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            crate::pause::sleep(Duration::from_secs(5)).await;
         }
         info!("перерыв кончился → шевелю мышью и на анку");
         // Бот стоял в хабе без движений (AFK): перед /an обязательно anti-AFK жест.

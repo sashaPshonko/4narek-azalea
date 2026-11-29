@@ -43,7 +43,7 @@ async fn idle(state: &Arc<Mutex<BotState>>, d: Duration) {
         if stop(state) || !state.lock().on_anarchy {
             return;
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        crate::pause::sleep(Duration::from_secs(1)).await;
     }
 }
 

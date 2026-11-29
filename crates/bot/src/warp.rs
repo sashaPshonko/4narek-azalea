@@ -61,7 +61,7 @@ pub async fn maybe_promenade(bot: &Client, st: &mut PromenadeState) -> bool {
     delay::rnd("BASE_DELAY").await;
 
     // даём телепорту завершиться (раньше здесь была ходьба 3.5–5 с)
-    tokio::time::sleep(Duration::from_millis(
+    crate::pause::sleep(Duration::from_millis(
         3500 + rand::thread_rng().gen_range(0..1500),
     ))
     .await;
