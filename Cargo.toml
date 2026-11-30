@@ -27,3 +27,5 @@ azalea-inventory = { path = "vendor/azalea-inventory" }
 # select_known_packs как у ванили + встроенные ванильные данные реестров (см. комментарии в коде)
 azalea-core = { path = "vendor/azalea-core" }
 azalea-client = { path = "vendor/azalea-client" }
+# set_freeze: заморозка физики на время проверки SpookyTime (по умолчанию выключена)
+azalea-physics = { path = "vendor/azalea-physics" }

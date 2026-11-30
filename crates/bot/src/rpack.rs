@@ -220,7 +220,7 @@ async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
     let g = crate::boot::global();
     let boot = &g.boot;
     let mut b = reqwest::Client::builder().timeout(DOWNLOAD_TIMEOUT);
-    if !boot.proxy.trim().is_empty() {
+    if !boot.proxy.trim().is_empty() && boot.proxy.trim() != "direct" {
         b = b.proxy(reqwest::Proxy::all(socks5h(&boot.proxy))?);
     }
     let client = b.build()?;

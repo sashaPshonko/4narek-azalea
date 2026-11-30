@@ -88,6 +88,9 @@ struct BotJson {
     /// Устаревший слот из `ip.json` (используется, только если `proxy` пуст).
     #[serde(default)]
     ip: String,
+    /// Сервер, на который заходит бот (по умолчанию FunTime). Для SpookyTime: `"server": "spookytime.net"`.
+    #[serde(default)]
+    server: String,
 }
 
 #[derive(Debug)]
@@ -1397,7 +1400,7 @@ async fn spawn_worker(
                 item: rt.cfg.item.clone(),
                 go_type: rt.cfg.go_type.clone(),
                 proxy: rt.proxy.clone(),
-                server: "mc.funtime.su".into(),
+                server: if rt.cfg.server.is_empty() { "mc.funtime.su".into() } else { rt.cfg.server.clone() },
                 my_nick,
                 owner_nick: None,
                 owner_reason: None,

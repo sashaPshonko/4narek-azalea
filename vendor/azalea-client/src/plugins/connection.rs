@@ -97,6 +97,12 @@ pub fn set_hold(on: bool) {
     HOLD.store(on, atomic::Ordering::SeqCst);
 }
 
+/// Игрок сидит на сущности (SetPassengers): ванильный клиент в это время не шлёт MovePlayer*. Включает режим spooky.
+static SUPPRESS_MOVE: AtomicBool = AtomicBool::new(false);
+pub fn set_suppress_move(on: bool) {
+    SUPPRESS_MOVE.store(on, atomic::Ordering::SeqCst);
+}
+
 pub fn is_hold() -> bool {
     HOLD.load(atomic::Ordering::SeqCst)
 }
@@ -425,6 +431,22 @@ impl NetworkConnection {
         packet: impl Packet<P>,
     ) -> Result<(), WritePacketError> {
         let packet = packet.into_variant();
+        static SB_TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *SB_TRACE.get_or_init(|| std::env::var_os("AZALEA_TRACE_SB").is_some()) {
+            let mut d = format!("{packet:?}");
+            d.truncate(220);
+            let drop = SUPPRESS_MOVE.load(atomic::Ordering::SeqCst) && d.starts_with("MovePlayer");
+            println!("SB{} {:>7.3} {d}", if drop { "-DROP" } else { "" }, {
+                static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+            });
+        }
+        if SUPPRESS_MOVE.load(atomic::Ordering::SeqCst) {
+            let d = format!("{packet:?}");
+            if d.starts_with("MovePlayer") {
+                return Ok(()); // пассажир: позицию не шлём (как ваниль)
+            }
+        }
         if is_hold() && !hold_allows(&format!("{packet:?}")) {
             return Ok(()); // проверка читов: логика бота молчит, управляет человек
         }

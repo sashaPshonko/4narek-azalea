@@ -1,0 +1,18 @@
+{
+  "slots": [
+    {
+      "long": [],
+      "short": []
+    },
+    {
+      "long": [],
+      "short": []
+    },
+    {
+      "long": [],
+      "short": []
+    }
+  ],
+  "jitter_minutes": 0,
+  "keep_cover": true
+}

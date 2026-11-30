@@ -206,7 +206,13 @@ pub(crate) fn log_clientbound(log: &PacketLog, p: &ClientboundGamePacket) {
                 "SetEquipment", "Animate", "BlockUpdate", "SectionBlocksUpdate",
             ];
             if !NOISE.iter().any(|n| kind.starts_with(n)) {
-                log.write("cb", "pkt", json!({ "kind": kind }));
+                if matches!(kind, "PlayerPosition" | "BlockEvent" | "SetExperience" | "GameEvent" | "SetHeldSlot" | "PlayerAbilities" | "SetPassengers" | "AddEntity" | "Respawn") {
+                    let mut d = dbg.clone();
+                    d.truncate(400);
+                    log.write("cb", "pkt", json!({ "kind": kind, "d": d }));
+                } else {
+                    log.write("cb", "pkt", json!({ "kind": kind }));
+                }
             }
         }
     }
@@ -239,6 +245,20 @@ pub(crate) fn log_serverbound(log: &PacketLog, p: &ServerboundGamePacket) {
         ServerboundGamePacket::Chat(p) => log.write("sb", "chat", json!({"text": p.message})),
         ServerboundGamePacket::SetCarriedItem(p) => {
             log.write("sb", "held_item_slot", json!({"slot": format!("{p:?}")}))
+        }
+        // движение клиента: нужно, чтобы сравнить «падение» человека с ботом (проверка SpookyTime)
+        ServerboundGamePacket::MovePlayerPos(_)
+        | ServerboundGamePacket::MovePlayerPosRot(_)
+        | ServerboundGamePacket::MovePlayerRot(_)
+        | ServerboundGamePacket::MovePlayerStatusOnly(_)
+        | ServerboundGamePacket::PlayerInput(_)
+        | ServerboundGamePacket::PlayerCommand(_)
+        | ServerboundGamePacket::AcceptTeleportation(_)
+        | ServerboundGamePacket::PlayerLoaded(_)
+        | ServerboundGamePacket::ClientTickEnd(_) => {
+            let mut d = format!("{p:?}");
+            d.truncate(300);
+            log.write("sb", "mv", json!({ "d": d }));
         }
         _ => {}
     }

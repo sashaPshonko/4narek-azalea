@@ -199,6 +199,9 @@ pub struct GamePacketHandler<'a> {
 impl GamePacketHandler<'_> {
     pub fn login(&mut self, p: &ClientboundLogin) {
         debug!("Got login packet");
+        // новый мир: ванильная гравитация, ни на чём не сидим
+        azalea_physics::set_gravity(0.08);
+        azalea_physics::set_vehicle(0);
 
         as_system::<(
             Commands,
@@ -711,8 +714,33 @@ impl GamePacketHandler<'_> {
         });
     }
 
-    pub fn update_attributes(&mut self, _p: &ClientboundUpdateAttributes) {
-        // debug!("Got update attributes packet {p:?}");
+    pub fn update_attributes(&mut self, p: &ClientboundUpdateAttributes) {
+        // атрибут гравитации своего игрока (сервер может держать в воздухе гравитацией 0)
+        let mut me: Option<MinecraftEntityId> = None;
+        as_system::<Query<&MinecraftEntityId>>(self.ecs, |q| me = q.get(self.player).ok().copied());
+        if me != Some(p.entity_id) {
+            return;
+        }
+        for v in &p.values {
+            if v.attribute != azalea_registry::builtin::Attribute::Gravity {
+                continue;
+            }
+            let mut add = v.base;
+            let mut mul_base = 0.0;
+            let mut mul_total = 1.0;
+            for m in &v.modifiers {
+                match m.operation {
+                    azalea_core::attribute_modifier_operation::AttributeModifierOperation::AddValue => add += m.amount,
+                    azalea_core::attribute_modifier_operation::AttributeModifierOperation::AddMultipliedBase => {
+                        mul_base += m.amount
+                    }
+                    azalea_core::attribute_modifier_operation::AttributeModifierOperation::AddMultipliedTotal => {
+                        mul_total *= 1.0 + m.amount
+                    }
+                }
+            }
+            azalea_physics::set_gravity((add + v.base * mul_base) * mul_total);
+        }
     }
 
     pub fn set_entity_motion(&mut self, p: &ClientboundSetEntityMotion) {
@@ -977,6 +1005,10 @@ impl GamePacketHandler<'_> {
 
     pub fn remove_entities(&mut self, p: &ClientboundRemoveEntities) {
         debug!("Got remove entities packet {p:?}");
+        let v = azalea_physics::vehicle();
+        if v != 0 && p.entity_ids.iter().any(|e| e.0 == v) {
+            azalea_physics::set_vehicle(0); // транспорт исчез — слезли
+        }
 
         as_system::<(Query<&mut EntityIdIndex>, Query<&mut LoadedBy>)>(
             self.ecs,
@@ -1589,7 +1621,16 @@ impl GamePacketHandler<'_> {
     pub fn set_camera(&mut self, _p: &ClientboundSetCamera) {}
     pub fn set_display_objective(&mut self, _p: &ClientboundSetDisplayObjective) {}
     pub fn set_objective(&mut self, _p: &ClientboundSetObjective) {}
-    pub fn set_passengers(&mut self, _p: &ClientboundSetPassengers) {}
+    pub fn set_passengers(&mut self, p: &ClientboundSetPassengers) {
+        let mut me: Option<MinecraftEntityId> = None;
+        as_system::<Query<&MinecraftEntityId>>(self.ecs, |q| me = q.get(self.player).ok().copied());
+        let Some(me) = me else { return };
+        if p.passengers.contains(&me) {
+            azalea_physics::set_vehicle(p.vehicle.0);
+        } else if azalea_physics::vehicle() == p.vehicle.0 {
+            azalea_physics::set_vehicle(0);
+        }
+    }
     pub fn set_player_team(&mut self, p: &ClientboundSetPlayerTeam) {
         debug!("Got set player team packet {p:?}");
     }

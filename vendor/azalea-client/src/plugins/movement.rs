@@ -160,6 +160,20 @@ pub fn send_position(
         mut last_direction,
     ) in query.iter_mut()
     {
+        if azalea_physics::vehicle() != 0 {
+            // ваниль (LocalPlayer.tick): пассажир позицию не шлёт, только MovePlayerRot каждый тик
+            last_direction.y_rot = direction.y_rot();
+            last_direction.x_rot = direction.x_rot();
+            commands.trigger(SendGamePacketEvent {
+                sent_by: entity,
+                packet: ServerboundMovePlayerRot {
+                    look_direction: *direction,
+                    flags: MoveFlags { on_ground: false, horizontal_collision: false },
+                }
+                .into_variant(),
+            });
+            continue;
+        }
         let packet = {
             // TODO: the camera being able to be controlled by other entities isn't
             // implemented yet if !self.is_controlled_camera() { return };

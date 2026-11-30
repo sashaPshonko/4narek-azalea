@@ -566,7 +566,17 @@ async fn open_ah_search(
         delay::rnd("500MS").await;
     }
 
-    info!("АХ → поиск «{}»", boot.item);
+    // `item` может содержать несколько запросов через `;` (SpookyTime: «Крушителя;незеритов») — по кругу, по одному на цикл
+    let term = {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let terms: Vec<&str> = boot.item.split(';').map(str::trim).filter(|t| !t.is_empty()).collect();
+        if terms.len() <= 1 {
+            boot.item.trim().to_string()
+        } else {
+            terms[N.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % terms.len()].to_string()
+        }
+    };
+    info!("АХ → поиск «{}»", term);
 
     for attempt in 1..=6 {
         afk::un_afk_quiet(bot).await;
@@ -579,7 +589,7 @@ async fn open_ah_search(
 
         crate::cmd::say(
             bot,
-            format!("/ah search {}", boot.item),
+            format!("/ah search {term}"),
         );
 
         // Не ждём window_tick.

@@ -259,9 +259,13 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
-    let proxy = parse_proxy(&boot.proxy)?;
     let account = Account::offline(&boot.username);
-    let opts = JoinOpts::new().server_proxy(proxy);
+    // `proxy: "direct"` (или пусто) — заход с IP сервера без прокси (SpookyTime режет наши SOCKS-диапазоны)
+    let opts = if boot.proxy.trim().is_empty() || boot.proxy.trim() == "direct" {
+        JoinOpts::new()
+    } else {
+        JoinOpts::new().server_proxy(parse_proxy(&boot.proxy)?)
+    };
     let server = boot.server.clone();
 
     // Встроенный ответ azalea на ресурспак («принял»+«загружен» мгновенно, без скачивания) заменён
@@ -843,7 +847,8 @@ fn handle_chat(bot: &Client, text: &str) {
         return;
     }
 
-    if text.contains("Вы уже подключены к этому серверу") {
+    // FunTime: «к этому серверу», SpookyTime: «на этот сервер»
+    if text.contains("Вы уже подключены к этому серверу") || text.contains("Вы уже подключены на этот сервер") {
         anarchy::mark_anarchy_joined(&g.boot, &g.state);
         return;
     }
