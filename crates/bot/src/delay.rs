@@ -23,6 +23,8 @@ struct AhTempoProfile {
     row3_max: u32,
     row4_min: u32,
     row4_max: u32,
+    row5_min: u32,
+    row5_max: u32,
 }
 
 fn timing() -> &'static Value {
@@ -42,16 +44,20 @@ pub const AH_BUY_DELAY_FLOOR_MS: u32 = 1200;
 fn tempo_from_env() -> Option<AhTempoProfile> {
     let raw = std::env::var("AH_BUY_TEMPO").ok()?;
     let v: Vec<u32> = raw.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-    let ok = (v.len() == 4 || v.len() == 8) && v[0] >= AH_BUY_DELAY_FLOOR_MS && v[0] <= v[1] && v[2] <= v[3] && v[2] >= v[0];
+    let ok = (v.len() == 4 || v.len() == 8 || v.len() == 10) && v[0] >= AH_BUY_DELAY_FLOOR_MS && v[0] <= v[1] && v[2] <= v[3] && v[2] >= v[0];
     if !ok {
         tracing::warn!("AH_BUY_TEMPO={raw:?} не принят (нужно 4 числа, row1_min >= {AH_BUY_DELAY_FLOOR_MS}) — обычный темп");
         return None;
     }
-    // 8 чисел: ещё строки 3 и 4 (слоты 18–26, 27–35); при 4 числах они берут диапазон 2-й строки
-    let (r3, r4) = if v.len() == 8 { ((v[4], v[5]), (v[6], v[7])) } else { ((v[2], v[3]), (v[2], v[3])) };
+    // 8 чисел: ещё строки 3 и 4 (слоты 18–26, 27–35), 10 чисел: и 5-я (36–44); при 4 числах они берут диапазон 2-й строки
+    let (r3, r4, r5) = match v.len() {
+        10 => ((v[4], v[5]), (v[6], v[7]), (v[8], v[9])),
+        8 => ((v[4], v[5]), (v[6], v[7]), (v[6], v[7])),
+        _ => ((v[2], v[3]), (v[2], v[3]), (v[2], v[3])),
+    };
     Some(AhTempoProfile {
         row1_min: v[0], row1_max: v[1], row2_min: v[2], row2_max: v[3],
-        row3_min: r3.0, row3_max: r3.1, row4_min: r4.0, row4_max: r4.1,
+        row3_min: r3.0, row3_max: r3.1, row4_min: r4.0, row4_max: r4.1, row5_min: r5.0, row5_max: r5.1,
     })
 }
 
@@ -68,10 +74,13 @@ pub fn init_bot_delay_profile(_username: &str) {
                 row1_max: 3000,
                 row2_min: 2400,
                 row2_max: 3600,
-                row3_min: 2400,
-                row3_max: 3600,
-                row4_min: 2400,
-                row4_max: 3600,
+                // чем ниже строка, тем дольше ждём перед покупкой (строки 3–5 нужны при AH_BUY_ROWS>2)
+                row3_min: 3200,
+                row3_max: 4400,
+                row4_min: 4000,
+                row4_max: 5200,
+                row5_min: 4800,
+                row5_max: 6000,
             });
         }
     }
@@ -93,6 +102,8 @@ fn ah_tempo() -> AhTempoProfile {
         row3_max: 1700,
         row4_min: 1300,
         row4_max: 1700,
+        row5_min: 1300,
+        row5_max: 1700,
     })
 }
 
@@ -113,7 +124,8 @@ pub fn ah_buy_delay_ms(slot: usize) -> u64 {
         0 | 1 => (p.row1_min, p.row1_max),
         2 => (p.row2_min, p.row2_max),
         3 => (p.row3_min, p.row3_max),
-        _ => (p.row4_min, p.row4_max),
+        4 => (p.row4_min, p.row4_max),
+        _ => (p.row5_min, p.row5_max),
     };
     if max <= min {
         u64::from(min)
@@ -191,14 +203,14 @@ pub async fn sell_gap() {
 /// Фиксированные константы ack/попыток из old (не в delay.json).
 pub const SELL_LIST_ACK_TIMEOUT_MS: u64 = 1000;
 pub const SELL_SLOT_MAX_ATTEMPTS: u32 = 3;
-/// Сколько строк АХ покупаем (по 9 слотов). По умолчанию 2; `AH_BUY_ROWS=4` — ещё строки 3 и 4.
+/// Сколько строк АХ покупаем (по 9 слотов). По умолчанию 2; `AH_BUY_ROWS=5` — вся страница (45 лотов), чем ниже строка, тем дольше задержка.
 pub fn ah_buy_rows() -> usize {
     static ROWS: OnceLock<usize> = OnceLock::new();
     *ROWS.get_or_init(|| {
         std::env::var("AH_BUY_ROWS")
             .ok()
             .and_then(|s| s.trim().parse::<usize>().ok())
-            .filter(|n| (2..=4).contains(n))
+            .filter(|n| (2..=5).contains(n))
             .unwrap_or(2)
     })
 }
