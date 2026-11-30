@@ -1875,12 +1875,12 @@ async fn handle_worker_line(
                 "funauth bind → Go + рестарт",
                 is_treasurer,
             );
-            let (anarchy, password) = {
+            let (anarchy, password, server) = {
                 let g = state.lock().await;
                 g.bots
                     .get(username)
-                    .map(|rt| (rt.cfg.anarchy, rt.cfg.password.clone()))
-                    .unwrap_or((0, String::new()))
+                    .map(|rt| (rt.cfg.anarchy, rt.cfg.password.clone(), rt.cfg.server.clone()))
+                    .unwrap_or((0, String::new(), String::new()))
             };
             if password.is_empty() {
                 warn!("funauth_bind {username}: нет пароля");
@@ -1892,6 +1892,7 @@ async fn handle_worker_line(
                         "nick": username,
                         "password": password,
                         "anarchy": anarchy,
+                        "server": server,
                     }),
                 )?;
             }
