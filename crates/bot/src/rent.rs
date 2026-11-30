@@ -122,7 +122,8 @@ const PRICE: f64 = 1_500_000.0;
 impl RentConfig {
     pub fn builtin() -> Self {
         Self {
-            enabled: ENABLED,
+            // RENT_OFF=1 — аренда выключена без пересборки (SpookyTime: пока неизвестно, окупается ли)
+            enabled: ENABLED && std::env::var_os("RENT_OFF").is_none(),
             from_msk: FROM_MSK.min(24),
             to_msk: TO_MSK.min(24),
             minutes: MINUTES.max(1),

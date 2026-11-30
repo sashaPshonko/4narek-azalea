@@ -6,7 +6,8 @@ cd "$(dirname "$0")/spooky" || exit 1
 ANS=("$@"); [ ${#ANS[@]} -eq 0 ] && ANS=(502 503)
 for a in "${ANS[@]}"; do
   if pgrep -f "orch502 $a\$" >/dev/null; then echo "$a уже запущен"; continue; fi
-  nohup ../target/release/orch502 "$a" >> "$a.log" 2>&1 &
+  # аренда слотов АХ отключена (RENT_OFF): окупаемость на Spooky неизвестна
+  nohup env RENT_OFF=1 ../target/release/orch502 "$a" >> "$a.log" 2>&1 &
   echo "spooky $a запущен (pid $!), лог spooky/$a.log"
   sleep "${GAP:-20}"
 done

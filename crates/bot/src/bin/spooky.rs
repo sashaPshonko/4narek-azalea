@@ -287,6 +287,16 @@ async fn handle(bot: Client, event: Event, st: St) -> anyhow::Result<()> {
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_secs(4)).await;
                     say(&b, &format!("/an{}", env("SPOOKY_AN", "502")));
+                    let cmds = env("SPOOKY_CMDS", "");
+                    if !cmds.is_empty() {
+                        // произвольные команды после входа на анархию (изучить ответы сервера): SPOOKY_CMDS="/tg;/vk"
+                        tokio::time::sleep(Duration::from_secs(6)).await;
+                        for c in cmds.split(';').map(str::trim).filter(|c| !c.is_empty()) {
+                            say(&b, c);
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
+                        std::process::exit(0);
+                    }
                     if env("SPOOKY_AN_TWICE", "0") == "1" {
                         // проверка ответа на повторный /an (ферма ждёт «Вы уже подключены к этому серверу»)
                         tokio::time::sleep(Duration::from_secs(7)).await;
