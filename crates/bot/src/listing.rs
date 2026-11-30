@@ -73,6 +73,18 @@ impl ListingMemory {
         (0..cap.min(LISTING_ID_MAX) as u8).find(|&id| !self.is_busy(id))
     }
 
+    /// Для диагностики: какие номера лотов считаются занятыми и почему.
+    pub fn debug_busy(&self) -> String {
+        let mut mem: Vec<u8> = self.memory.keys().copied().collect();
+        mem.sort();
+        let mut scan: Vec<u8> = self.occupied_from_scan.iter().copied().collect();
+        scan.sort();
+        format!(
+            "память лотов={mem:?}, занято по скану хранилища={scan:?}, ожидает={:?}",
+            self.pending.as_ref().map(|p| p.listing_id)
+        )
+    }
+
     pub fn price_with_listing_id(base: f64, listing_id: u8) -> Option<f64> {
         let base = base.floor();
         if !base.is_finite() || base <= 0.0 {

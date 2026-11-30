@@ -196,7 +196,11 @@ pub async fn sell_pass(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState>
                 )
             };
             let Some((listing_id, list_price)) = alloc else {
-                warn!("sell → нет свободного номера лота (слотов {})", crate::rent::slots(state));
+                warn!(
+                    "sell → нет свободного номера лота (слотов {}): {}",
+                    crate::rent::slots(state),
+                    state.lock().listings.debug_busy()
+                );
                 stop_hotbar = true;
                 break;
             };

@@ -443,6 +443,7 @@ fn read_storage_rows(
             continue;
         }
         prices.push(price);
+        tracing::debug!("хранилище слот {i}: цена {price} ({:?})", data.kind);
 
         if let SlotKind::Trade(info) =
             get_slot_kind(bot, data, &catalog_all, &boot.go_type)
