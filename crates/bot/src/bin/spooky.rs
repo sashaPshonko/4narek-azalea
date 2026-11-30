@@ -208,6 +208,9 @@ fn dump_window_inner(bot: &Client, title: &str, q: &str, page: usize) -> usize {
             "title": title, "q": q, "page": page, "slot": slot, "kind": format!("{:?}", d.kind), "count": d.count,
             "name": name, "lore": lore, "price": price, "seller": seller_of(&lore), "labels": labels,
             "durability": item_parse::durability_percent(d),
+            "uuid": item_parse::auction_uuid(d),
+            "custom_data": d.get_component::<azalea_inventory::components::CustomData>().map(|c| format!("{:?}", c.nbt).chars().take(400).collect::<String>()),
+            "ah_price": item_parse::ah_price(d),
         });
         if let Some(f) = f.as_mut() {
             use std::io::Write;

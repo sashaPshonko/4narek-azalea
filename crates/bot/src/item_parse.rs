@@ -286,10 +286,54 @@ fn parse_price_number(s: &str) -> Option<f64> {
 }
 
 pub fn auction_uuid(item: &ItemStackData) -> Option<String> {
-    let data = item.get_component::<CustomData>()?;
-    let mut found = None;
-    walk_nbt_for_uuid(&data.nbt, &mut found);
-    found
+    if let Some(data) = item.get_component::<CustomData>() {
+        let mut found = None;
+        walk_nbt_for_uuid(&data.nbt, &mut found);
+        if found.is_some() {
+            return found;
+        }
+    }
+    synthetic_lot_id(item)
+}
+
+/// SpookyTime: у лотов АХ нет `auctions:if-uuid`. Идентификатор лота собираем из того, что видно в окне:
+/// продавец + цена + предмет + количество + чары. Одинаковые лоты одного продавца по одной цене взаимозаменяемы,
+/// поэтому совпадение не страшно. Только для лотов АХ (в лоре есть цена и продавец); у предметов инвентаря
+/// их нет, и всё работает как раньше.
+fn synthetic_lot_id(item: &ItemStackData) -> Option<String> {
+    use sha1::{Digest, Sha1};
+    let price = ah_price(item)?;
+    let seller = ah_seller_nick(item);
+    if seller.is_empty() {
+        return None;
+    }
+    let mut labels: Vec<String> = item_enchants_for_id(item);
+    labels.sort();
+    let src = format!(
+        "spk|{}|{}|{}|{}|{}",
+        seller.to_lowercase(),
+        price as i64,
+        kind_id(item.kind),
+        item.count,
+        labels.join(",")
+    );
+    let h = Sha1::digest(src.as_bytes());
+    let hex: String = h.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    Some(format!("spk:{hex}"))
+}
+
+/// Чары для идентификатора лота (без Client): ванильные + кастом из NBT и лора.
+fn item_enchants_for_id(item: &ItemStackData) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(ench) = item.get_component::<Enchantments>() {
+        for (id, lvl) in ench.levels.iter() {
+            out.push(format!("{}{}", id.protocol_id(), lvl));
+        }
+    }
+    for (n, l) in extract_custom_enchants_from_lore_lines(&lines_for_custom_enchant_parse(item)) {
+        out.push(format!("{n}{l}"));
+    }
+    out
 }
 
 fn walk_nbt_for_uuid(nbt: &Nbt, found: &mut Option<String>) {
