@@ -9,5 +9,27 @@
     "clanBalanceLimit": 10,
     "proxy": "socks5://3JFrFF:zTLL9V@194.124.48.138:9912",
     "server": "spookytime.net"
+  },
+  {
+    "username": "padafifit",
+    "password": "tifhmshb",
+    "anarchy": 503,
+    "type": "4narek-old",
+    "item": "броня с починкой",
+    "goType": "spooky-armor-1.21",
+    "clanBalanceLimit": 10,
+    "proxy": "socks5://3JFrFF:zTLL9V@194.124.48.138:9912",
+    "server": "spookytime.net"
+  },
+  {
+    "username": "zexivitijok",
+    "password": "lqkvaywm",
+    "anarchy": 503,
+    "type": "4narek-old",
+    "item": "броня с починкой",
+    "goType": "spooky-armor-1.21",
+    "clanBalanceLimit": 10,
+    "proxy": "socks5://3JFrFF:zTLL9V@194.124.48.138:9912",
+    "server": "spookytime.net"
   }
 ]

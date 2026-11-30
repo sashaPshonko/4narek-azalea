@@ -9,5 +9,27 @@
     "clanBalanceLimit": 10,
     "proxy": "direct",
     "server": "spookytime.net"
+  },
+  {
+    "username": "pinavequb",
+    "password": "pGl839",
+    "anarchy": 502,
+    "type": "4narek-old",
+    "item": "незеритовый меч",
+    "goType": "spooky-sword-1.21",
+    "clanBalanceLimit": 10,
+    "proxy": "direct",
+    "server": "spookytime.net"
+  },
+  {
+    "username": "wucotixen",
+    "password": "836YyN",
+    "anarchy": 502,
+    "type": "4narek-old",
+    "item": "незеритовый меч",
+    "goType": "spooky-sword-1.21",
+    "clanBalanceLimit": 10,
+    "proxy": "direct",
+    "server": "spookytime.net"
   }
 ]
