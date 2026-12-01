@@ -2396,6 +2396,14 @@ async fn push_presence(state: &Arc<Mutex<OrchState>>, _go_tx: &GoTx) -> Result<(
             .map(|u| (u.clone(), g.workers.contains_key(u)))
             .collect();
 
+        // ники с подтверждённой привязкой (без неё бот не двигается и не пишет в чат — торговать не может)
+        let bound_nicks: std::collections::HashSet<String> = g
+            .bindings
+            .iter()
+            .filter(|(_, v)| **v)
+            .map(|(k, _)| k.clone())
+            .collect();
+
         for rt in g.bots.values_mut() {
             let live = worker_alive.get(&rt.cfg.username).copied().unwrap_or(false) && rt.success;
             if live {
@@ -2426,7 +2434,12 @@ async fn push_presence(state: &Arc<Mutex<OrchState>>, _go_tx: &GoTx) -> Result<(
                 }));
             }
             let include_stock = live && (rt.on_anarchy || has_stock);
-            let count_as_bot = live && rt.on_anarchy && !unstable;
+            // В ценообразование (bots_per_type / слоты) идёт только рабочий бот: на анархии, стабильный,
+            // привязанный к TG и не нищий (баланс известен и не ниже порога). Иначе Go считает слоты, которых
+            // реально нет, видит «дефицит» и задирает цены.
+            let bound = bound_nicks.contains(&rt.cfg.username);
+            let funded = rt.balance.map(|b| b >= poor_below()).unwrap_or(false);
+            let count_as_bot = presence_counts_for_pricing(live, rt.on_anarchy, unstable, bound, funded);
             if include_stock {
                 accumulate_presence_counts(&rt.items, &mut items);
                 accumulate_presence_counts(&rt.inventory, &mut inventory);
@@ -2634,6 +2647,11 @@ fn accumulate_presence_counts(raw: &Value, out: &mut HashMap<String, u32>) {
         }
         _ => {}
     }
+}
+
+/// Считается ли бот в ценообразовании (presence → Go): живой, на анархии, не флапает, привязан и не нищий.
+fn presence_counts_for_pricing(live: bool, on_anarchy: bool, unstable: bool, bound: bool, funded: bool) -> bool {
+    live && on_anarchy && !unstable && bound && funded
 }
 
 fn bot_has_pricing_stock(rt: &BotRuntime) -> bool {
@@ -3117,6 +3135,16 @@ mod rent_slots_tests {
 #[cfg(test)]
 mod bindings_file_tests {
     use super::*;
+
+    #[test]
+    fn pricing_counts_only_working_bots() {
+        assert!(presence_counts_for_pricing(true, true, false, true, true));
+        assert!(!presence_counts_for_pricing(true, true, false, false, true), "не привязан");
+        assert!(!presence_counts_for_pricing(true, true, false, true, false), "нищий");
+        assert!(!presence_counts_for_pricing(true, true, true, true, true), "нестабильный");
+        assert!(!presence_counts_for_pricing(true, false, false, true, true), "не на анархии");
+        assert!(!presence_counts_for_pricing(false, true, false, true, true), "не живой");
+    }
 
     #[test]
     fn save_binding_keeps_other_orchestrators_entries() {
