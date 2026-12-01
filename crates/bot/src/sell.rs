@@ -916,8 +916,9 @@ fn tab_snapshot(state: &Arc<Mutex<BotState>>) -> std::collections::HashSet<Strin
 fn is_live_online(bot: &Client, nick: &str) -> bool {
     bot.player_uuid_by_username(nick).is_some()
 }
-/// Пауза перед `/ah sell`: env `SELL_PRE_DELAY_MS` = `10000-15000` (или одно число). Нет переменной — без паузы.
-/// Если задан `FORCE_AFK`, перед паузой бот делает принудительный жест мышью (антиафк).
+/// Пауза перед `/ah sell`: env `SELL_PRE_DELAY_MS` = `15000-20000` (или одно число). Нет переменной — без паузы.
+/// Бывает двух видов (случайно, ~40% второй): (1) жест мышью → одна пауза; (2) пауза → жест мышью → ещё одна пауза.
+/// Жест делается, только если задан `FORCE_AFK`. Каждая пауза берётся из диапазона отдельно.
 async fn pre_sell_pause(bot: &Client) {
     let Ok(v) = std::env::var("SELL_PRE_DELAY_MS") else { return };
     let (lo, hi) = match v.split_once('-') {
@@ -930,11 +931,21 @@ async fn pre_sell_pause(bot: &Client) {
     if hi == 0 {
         return;
     }
-    if std::env::var("FORCE_AFK").is_ok() {
-        afk::un_afk(bot).await;
+    let force_afk = std::env::var("FORCE_AFK").is_ok();
+    let one = || lo + rand::random::<u64>() % (hi.max(lo) - lo + 1);
+    if rand::random::<u64>() % 10 < 4 {
+        // две паузы с жестом между ними
+        crate::pause::sleep(Duration::from_millis(one())).await;
+        if force_afk {
+            afk::un_afk(bot).await;
+        }
+        crate::pause::sleep(Duration::from_millis(one())).await;
+    } else {
+        if force_afk {
+            afk::un_afk(bot).await;
+        }
+        crate::pause::sleep(Duration::from_millis(one())).await;
     }
-    let ms = lo + rand::random::<u64>() % (hi.max(lo) - lo + 1);
-    crate::pause::sleep(Duration::from_millis(ms)).await;
 }
 
 /// Время последней команды `/ah sell` (процесс = один бот).
