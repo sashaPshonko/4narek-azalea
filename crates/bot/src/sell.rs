@@ -916,9 +916,8 @@ fn tab_snapshot(state: &Arc<Mutex<BotState>>) -> std::collections::HashSet<Strin
 fn is_live_online(bot: &Client, nick: &str) -> bool {
     bot.player_uuid_by_username(nick).is_some()
 }
-/// Пауза перед `/ah sell`: env `SELL_PRE_DELAY_MS` = `15000-20000` (или одно число). Нет переменной — без паузы.
-/// Бывает двух видов (случайно, ~40% второй): (1) жест мышью → одна пауза; (2) пауза → жест мышью → ещё одна пауза.
-/// Жест делается, только если задан `FORCE_AFK`. Каждая пауза берётся из диапазона отдельно.
+/// Пауза перед `/ah sell`: env `SELL_PRE_DELAY_MS` = `50000-60000` (или одно число). Нет переменной — без паузы.
+/// Всё время ожидания бот делает жесты мышью (антиафк) каждые 6–13 с — только если задан `FORCE_AFK`.
 async fn pre_sell_pause(bot: &Client) {
     let Ok(v) = std::env::var("SELL_PRE_DELAY_MS") else { return };
     let (lo, hi) = match v.split_once('-') {
@@ -932,19 +931,23 @@ async fn pre_sell_pause(bot: &Client) {
         return;
     }
     let force_afk = std::env::var("FORCE_AFK").is_ok();
-    let one = || lo + rand::random::<u64>() % (hi.max(lo) - lo + 1);
-    if rand::random::<u64>() % 10 < 4 {
-        // две паузы с жестом между ними
-        crate::pause::sleep(Duration::from_millis(one())).await;
-        if force_afk {
+    let total = lo + rand::random::<u64>() % (hi.max(lo) - lo + 1);
+    // ожидание не стоит на месте: каждые 6–13 с жест мышью (антиафк), в том числе в самом начале и под конец
+    let t0 = std::time::Instant::now();
+    let total_d = Duration::from_millis(total);
+    if force_afk {
+        afk::un_afk(bot).await;
+    }
+    loop {
+        let left = total_d.saturating_sub(t0.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        let step = Duration::from_millis(6000 + rand::random::<u64>() % 7001).min(left);
+        crate::pause::sleep(step).await;
+        if force_afk && t0.elapsed() < total_d {
             afk::un_afk(bot).await;
         }
-        crate::pause::sleep(Duration::from_millis(one())).await;
-    } else {
-        if force_afk {
-            afk::un_afk(bot).await;
-        }
-        crate::pause::sleep(Duration::from_millis(one())).await;
     }
 }
 
