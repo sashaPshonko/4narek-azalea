@@ -61,13 +61,13 @@ pub async fn drop_trash(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState
     let Some(handle) = bot.open_inventory() else {
         return false;
     };
-    slow(1500, 3000).await;
+    slow(800, 1800).await;
 
     let mut dangerous = false;
     for (n, idx) in trash.into_iter().enumerate() {
         if n > 0 {
-            // пауза между предметами (≈1,5–3,5 с)
-            slow(1500, 3500).await;
+            // пауза между предметами (≈0,8–2 с)
+            slow(800, 2000).await;
         }
         // слот мог опустеть, пока ждали
         let still_there = safe_inv::try_player_slots(bot)
@@ -77,9 +77,9 @@ pub async fn drop_trash(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState
         }
         info!("мусор → выкинул");
         handle.left_click(idx);
-        slow(1200, 2500).await;
+        slow(700, 1500).await;
         handle.click(azalea_inventory::operations::PickupClick::LeftOutside);
-        slow(600, 1200).await;
+        slow(300, 700).await;
         if state.lock().has_dangerous_trash {
             warn!("мусор → опасный, нужен RTP");
             dangerous = true;
@@ -88,7 +88,7 @@ pub async fn drop_trash(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState
     }
 
     // от последнего клика до закрытия у живого игрока ≈0,5 с (записи бот-вью)
-    slow(1000, 2000).await;
+    slow(500, 1200).await;
     drop(handle); // ContainerClose 0 — один раз на весь выброс
     dangerous
 }
