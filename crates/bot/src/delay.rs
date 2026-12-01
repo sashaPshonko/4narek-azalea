@@ -213,14 +213,14 @@ pub async fn sell_gap() {
 /// Фиксированные константы ack/попыток из old (не в delay.json).
 pub const SELL_LIST_ACK_TIMEOUT_MS: u64 = 1000;
 pub const SELL_SLOT_MAX_ATTEMPTS: u32 = 3;
-/// Сколько строк АХ покупаем (по 9 слотов). По умолчанию 2; `AH_BUY_ROWS=5` — вся страница (45 лотов), чем ниже строка, тем дольше задержка.
+/// Сколько строк АХ покупаем (по 9 слотов). По умолчанию 2; `AH_BUY_ROWS=1` — только первая строка; `AH_BUY_ROWS=5` — вся страница (45 лотов), чем ниже строка, тем дольше задержка.
 pub fn ah_buy_rows() -> usize {
     static ROWS: OnceLock<usize> = OnceLock::new();
     *ROWS.get_or_init(|| {
         std::env::var("AH_BUY_ROWS")
             .ok()
             .and_then(|s| s.trim().parse::<usize>().ok())
-            .filter(|n| (2..=5).contains(n))
+            .filter(|n| (1..=5).contains(n))
             .unwrap_or(2)
     })
 }
