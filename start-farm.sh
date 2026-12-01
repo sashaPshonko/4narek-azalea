@@ -6,7 +6,9 @@ cd "$(dirname "$0")" || exit 1
 ANS=("$@"); [ ${#ANS[@]} -eq 0 ] && ANS=(502 503 504 506 507 508 509 510)
 GAP="${GAP:-90}"
 for a in "${ANS[@]}"; do
-  if pgrep -f "orch502 $a\$" >/dev/null; then echo "$a уже запущен"; continue; fi
+  # в этой папке (а не Spooky из spooky/ с той же командой)
+  RUN=0; for p in $(pgrep -f "orch502 $a\$"); do [ "$(readlink /proc/$p/cwd)" = "$PWD" ] && RUN=1; done
+  if [ $RUN = 1 ]; then echo "$a уже запущен"; continue; fi
   # без прокси не запускаем: бот пошёл бы напрямую с IP сервера (510 ждёт прокси)
   if grep -q '"proxy": ""' "bots/${a}b.json" 2>/dev/null; then echo "$a: у бота нет прокси — пропуск"; continue; fi
   # пустая анархия (все ники в питомнике) — оркестратор не нужен
@@ -17,11 +19,12 @@ for a in "${ANS[@]}"; do
   # эксперимент на 508 (4 строки + быстрый темп) закрыт 21.11: после бана pexunilav 508 вернули к обычной покупке (2 строки, обычный темп)
   # 502 и 503 с 01.12 одинаково (комбинация обоих экспериментов): пауза 50–60 с перед /ah sell с жестами антиафк каждые 6–13 с + продажа раз в 40 с; блок продажи перед скорым перевыставлением ВКЛЮЧЁН (SELL_NO_RESET_BLOCK убран)
   # 502: перед /ah sell пауза 10–15 с (эксперимент с 29.11)
-  [ "$a" = 502 ] && EXTRA=(env SELL_PRE_DELAY_MS=50000-60000 SELL_INTERVAL_SEC=40 SELL_MIN_GAP_SEC=10-15 FORCE_AFK=1)
+  [ "$a" = 502 ] && EXTRA=(env SELL_PRE_DELAY_MS=50000-60000 SELL_INTERVAL_SEC=40 SELL_MIN_GAP_SEC=10-15 FORCE_AFK=1 AH_BUY_TEMPO=3500,5000,4200,6000,5000,7000,6000,8000,7000,9000 DELAY_AH_BROWSE=5000-9000)
   # 503: продажа раз в 40 с, /ah sell не чаще раза в 10–15 с, принудительный антиафк перед паузой, продажа не ждёт скорого сброса (эксперимент с 30.11)
-  [ "$a" = 503 ] && EXTRA=(env SELL_PRE_DELAY_MS=50000-60000 SELL_INTERVAL_SEC=40 SELL_MIN_GAP_SEC=10-15 FORCE_AFK=1)
+  [ "$a" = 503 ] && EXTRA=(env SELL_PRE_DELAY_MS=50000-60000 SELL_INTERVAL_SEC=40 SELL_MIN_GAP_SEC=10-15 FORCE_AFK=1 AH_BUY_TEMPO=3500,5000,4200,6000,5000,7000,6000,8000,7000,9000 DELAY_AH_BROWSE=5000-9000)
+  # покупка 3,5–9 с по строкам (было 2–3,6 с), обновление АХ 5–9 с (было 2,5–5,5 с) с 01.12
   # 504/506 (купленные ники, с 01.12) — то же самое
-  { [ "$a" = 504 ] || [ "$a" = 506 ]; } && EXTRA=(env SELL_PRE_DELAY_MS=50000-60000 SELL_INTERVAL_SEC=40 SELL_MIN_GAP_SEC=10-15 FORCE_AFK=1)
+  { [ "$a" = 504 ] || [ "$a" = 506 ]; } && EXTRA=(env SELL_PRE_DELAY_MS=50000-60000 SELL_INTERVAL_SEC=40 SELL_MIN_GAP_SEC=10-15 FORCE_AFK=1 AH_BUY_TEMPO=3500,5000,4200,6000,5000,7000,6000,8000,7000,9000 DELAY_AH_BROWSE=5000-9000)
   nohup "${EXTRA[@]}" ./target/release/orch502 "$a" >> "$a.log" 2>&1 &
   echo "$a запущен (pid $!), лог $a.log"
   sleep "$GAP"

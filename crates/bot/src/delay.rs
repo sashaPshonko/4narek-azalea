@@ -141,6 +141,16 @@ pub fn ah_buy_delay(slot: usize) -> Duration {
 /// Миллисекунды по ключу из delay.json. Без scale/jitter профиля —
 /// значение ровно из delay.json (число или rng.gen_range(min..=max)).
 pub fn get_ms(key: &str) -> u64 {
+    // переопределение из окружения: DELAY_<КЛЮЧ>=мин-макс (мс), например DELAY_AH_BROWSE=5000-9000
+    if let Ok(v) = std::env::var(format!("DELAY_{key}")) {
+        let (lo, hi) = match v.split_once('-') {
+            Some((a, b)) => (a.trim().parse::<u64>().ok(), b.trim().parse::<u64>().ok()),
+            None => (v.trim().parse::<u64>().ok(), v.trim().parse::<u64>().ok()),
+        };
+        if let (Some(lo), Some(hi)) = (lo, hi) {
+            return if hi <= lo { lo } else { rand::thread_rng().gen_range(lo..=hi) };
+        }
+    }
     let range = timing()
         .get(key)
         .unwrap_or_else(|| panic!("нет задержки: {key}"));
