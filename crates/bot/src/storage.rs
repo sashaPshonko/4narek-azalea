@@ -173,6 +173,8 @@ async fn handle_storage_inner(
                 warn!("хранилище → сброс витрины: подтверждения нет за {} с", RESET_CONFIRM_WAIT.as_secs());
                 dump_storage_window(bot, boot, state, "reset_no_confirm");
             }
+            // Не уходим из окна сразу после подтверждения: ещё 2–3 с.
+            crate::pause::sleep(Duration::from_millis(2000 + rand::random::<u64>() % 1001)).await;
             return StorageResult::Stay;
         }
 

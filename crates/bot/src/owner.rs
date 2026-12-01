@@ -323,8 +323,7 @@ async fn do_pay_twice(bot: &Client, to: &str, amount: i64) -> bool {
     if !cmd::pay(bot, to, amount) {
         return false;
     }
-    let ms = 500 + (rand::random::<u64>() % 501);
-    crate::pause::sleep(Duration::from_millis(ms)).await;
+    crate::delay::rnd("BASE_DELAY").await;
     if !cmd::pay(bot, to, amount) {
         return false;
     }

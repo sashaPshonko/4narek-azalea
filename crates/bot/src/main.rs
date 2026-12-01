@@ -1244,11 +1244,11 @@ pub fn on_balance(bot: &Client, bal: f64) {
                             .expect("excess pay rt");
                         rt.block_on(async move {
                             afk::un_afk(&bot2).await;
+                            delay::rnd("BASE_DELAY").await;
                             if !crate::cmd::pay(&bot2, &treasurer, amount) {
                                 return;
                             }
-                            let ms = 500 + (rand::random::<u64>() % 501);
-                            tokio::time::sleep(Duration::from_millis(ms)).await;
+                            delay::rnd("BASE_DELAY").await;
                             if !crate::cmd::pay(&bot2, &treasurer, amount) {
                                 return;
                             }
@@ -1501,8 +1501,7 @@ pub async fn flush_treasurer_loop(
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 continue;
             }
-            let ms = 500 + (rand::random::<u64>() % 501);
-            tokio::time::sleep(Duration::from_millis(ms)).await;
+            delay::rnd("BASE_DELAY").await;
             if !crate::cmd::pay(&bot, &to_now, amount) {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 continue;

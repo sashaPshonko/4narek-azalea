@@ -700,8 +700,7 @@ async fn pay_my_nick_remaining(
     if !cmd::pay(bot, &my_nick, amount) {
         return;
     }
-    let ms = 500 + (rand::random::<u64>() % 501);
-    crate::pause::sleep(Duration::from_millis(ms)).await;
+    delay::rnd("BASE_DELAY").await;
     if !cmd::pay(bot, &my_nick, amount) {
         return;
     }
@@ -726,8 +725,7 @@ pub(crate) async fn pay_once(bot: &Client, state: &Arc<Mutex<BotState>>, to: &st
     if !cmd::pay(bot, to, amount) {
         return;
     }
-    let ms = 500 + (rand::random::<u64>() % 501);
-    crate::pause::sleep(Duration::from_millis(ms)).await;
+    delay::rnd("BASE_DELAY").await;
     // Вторая — подтверждение (FunTime).
     if !cmd::pay(bot, to, amount) {
         return;

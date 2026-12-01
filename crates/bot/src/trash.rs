@@ -14,6 +14,11 @@ use crate::{
     state::BotState,
 };
 
+/// Пауза мс из диапазона (замедленный выброс мусора).
+async fn slow(lo: u64, hi: u64) {
+    crate::pause::sleep(std::time::Duration::from_millis(lo + rand::random::<u64>() % (hi - lo + 1))).await;
+}
+
 /// Выкинуть trash; foreign не трогаем. true → нужен RTP.
 pub async fn drop_trash(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState>>) -> bool {
     if state.lock().has_dangerous_trash {
@@ -56,13 +61,13 @@ pub async fn drop_trash(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState
     let Some(handle) = bot.open_inventory() else {
         return false;
     };
-    delay::rnd("HOTBAR_DELAY").await;
+    slow(1500, 3000).await;
 
     let mut dangerous = false;
     for (n, idx) in trash.into_iter().enumerate() {
         if n > 0 {
-            // пауза между предметами, как у человека (≈0,5–1,5 с)
-            delay::rnd("HOTBAR_DELAY").await;
+            // пауза между предметами (≈1,5–3,5 с)
+            slow(1500, 3500).await;
         }
         // слот мог опустеть, пока ждали
         let still_there = safe_inv::try_player_slots(bot)
@@ -72,9 +77,9 @@ pub async fn drop_trash(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState
         }
         info!("мусор → выкинул");
         handle.left_click(idx);
-        delay::rnd("SELL_HOTBAR").await;
+        slow(1200, 2500).await;
         handle.click(azalea_inventory::operations::PickupClick::LeftOutside);
-        delay::rnd("POLL").await;
+        slow(600, 1200).await;
         if state.lock().has_dangerous_trash {
             warn!("мусор → опасный, нужен RTP");
             dangerous = true;
@@ -83,7 +88,7 @@ pub async fn drop_trash(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState
     }
 
     // от последнего клика до закрытия у живого игрока ≈0,5 с (записи бот-вью)
-    crate::pause::sleep(std::time::Duration::from_millis(350 + rand::random::<u64>() % 500)).await;
+    slow(1000, 2000).await;
     drop(handle); // ContainerClose 0 — один раз на весь выброс
     dangerous
 }
