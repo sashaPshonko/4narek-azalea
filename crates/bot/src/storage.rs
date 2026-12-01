@@ -25,6 +25,8 @@ const STORAGE_AH_SLOTS: usize = 10;
 const SLOT_BACK_AH: usize = 46;
 const SLOT_RELOAD: usize = 50;
 const SLOT_RESET: usize = 52;
+/// Сколько мс минимум ждать после открытия окна хранилища, прежде чем нажать «сброс витрины» (случайно из диапазона).
+const MIN_OPEN_BEFORE_RESET_MS: std::ops::RangeInclusive<u64> = 3000..=5000;
 /// Сколько ждать в окне подтверждения сброса витрины после клика.
 const RESET_CONFIRM_WAIT: Duration = Duration::from_secs(5);
 /// Сколько ждать, пока после «назад в АХ» сервер откроет другое окно (сменится container id).
@@ -57,12 +59,16 @@ async fn wait_reset_moment(bot: &Client, state: &Arc<Mutex<BotState>>, win_id: i
         &mut rand::thread_rng(),
         crate::state::RESET_JITTER_MS,
     ));
+    // Минимум 3–5 с после открытия окна хранилища до клика по кнопке (даже если срок сброса уже прошёл).
+    let opened = Instant::now();
+    let min_open = Duration::from_millis(rand::Rng::gen_range(&mut rand::thread_rng(), MIN_OPEN_BEFORE_RESET_MS));
     let first = crate::state::reset_click_wait(state.lock().last_storage_reset.elapsed(), jitter);
     if first.is_zero() {
         delay::rnd("GLASS").await;
     }
     loop {
-        let left = crate::state::reset_click_wait(state.lock().last_storage_reset.elapsed(), jitter);
+        let left = crate::state::reset_click_wait(state.lock().last_storage_reset.elapsed(), jitter)
+            .max(min_open.saturating_sub(opened.elapsed()));
         if left.is_zero() {
             return crate::safe_inv::try_id(bot) == Some(win_id);
         }
