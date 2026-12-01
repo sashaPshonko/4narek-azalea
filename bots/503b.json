@@ -1,17 +1,7 @@
 [
   {
-    "username": "padafifit",
-    "password": "tifhmshb",
-    "anarchy": 503,
-    "type": "4narek-old",
-    "item": "netherite",
-    "goType": "netherite-1.21",
-    "clanBalanceLimit": 10,
-    "proxy": "socks5://GbG8Qr:GtgfnK@170.83.237.156:8000"
-  },
-  {
-    "username": "zexivitijok",
-    "password": "lqkvaywm",
+    "username": "somnuprecik",
+    "password": "IsLTex045864",
     "anarchy": 503,
     "type": "4narek-old",
     "item": "netherite",
@@ -20,13 +10,23 @@
     "proxy": "socks5://rM4rxN:JjNQUZ@170.83.236.34:8000"
   },
   {
-    "username": "nezikiron",
-    "password": "mussssyl",
+    "username": "KRAVTSILVII55",
+    "password": "WEYivE165780",
     "anarchy": 503,
     "type": "4narek-old",
     "item": "netherite",
     "goType": "netherite-1.21",
     "clanBalanceLimit": 10,
     "proxy": "socks5://rM4rxN:JjNQUZ@170.83.236.210:8000"
+  },
+  {
+    "username": "MaxpTeax",
+    "password": "148QSr",
+    "anarchy": 503,
+    "type": "4narek-old",
+    "item": "netherite",
+    "goType": "netherite-1.21",
+    "clanBalanceLimit": 10,
+    "proxy": "socks5://XbWGrE:sr8EUt@170.83.237.152:8000"
   }
 ]

@@ -151,14 +151,5 @@
     "proxy": "socks5://GbG8Qr:GtgfnK@170.83.236.198:8000",
     "goType": "netherite-1.21",
     "born_ms": 1795932652943
-  },
-  {
-    "username": "rudopurofim",
-    "password": "lcbjvlxw",
-    "anarchy": 318,
-    "target": 504,
-    "proxy": "socks5://XbWGrE:sr8EUt@170.83.237.152:8000",
-    "goType": "netherite-1.21",
-    "born_ms": 1795932652943
   }
 ]

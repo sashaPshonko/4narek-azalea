@@ -223,7 +223,7 @@ pub async fn sell_pass(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState>
                 s.sell_ack = SellAck::Waiting;
             }
             delay::rnd("BASE_DELAY").await;
-            pre_sell_pause().await;
+            pre_sell_pause(bot).await;
             gate_ah_sell(bot).await;
             cmd::say(bot, format!("/ah sell {price_i}"));
             mark_ah_sell();
@@ -917,7 +917,8 @@ fn is_live_online(bot: &Client, nick: &str) -> bool {
     bot.player_uuid_by_username(nick).is_some()
 }
 /// Пауза перед `/ah sell`: env `SELL_PRE_DELAY_MS` = `10000-15000` (или одно число). Нет переменной — без паузы.
-async fn pre_sell_pause() {
+/// Если задан `FORCE_AFK`, перед паузой бот делает принудительный жест мышью (антиафк).
+async fn pre_sell_pause(bot: &Client) {
     let Ok(v) = std::env::var("SELL_PRE_DELAY_MS") else { return };
     let (lo, hi) = match v.split_once('-') {
         Some((a, b)) => (a.trim().parse::<u64>().unwrap_or(0), b.trim().parse::<u64>().unwrap_or(0)),
@@ -928,6 +929,9 @@ async fn pre_sell_pause() {
     };
     if hi == 0 {
         return;
+    }
+    if std::env::var("FORCE_AFK").is_ok() {
+        afk::un_afk(bot).await;
     }
     let ms = lo + rand::random::<u64>() % (hi.max(lo) - lo + 1);
     crate::pause::sleep(Duration::from_millis(ms)).await;
