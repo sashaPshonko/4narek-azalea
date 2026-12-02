@@ -1235,6 +1235,36 @@ fn load_my_nick(farm_root: &Path) -> Result<Option<String>> {
 
 // ============ ban-memory ============
 
+/// Глобалка чата «[♨] Someone забанен» — не бан нашего бота (см. bot/main.rs: только «вы забанены»).
+fn is_false_global_ban_broadcast(reason: &str) -> bool {
+    if reason.is_empty() {
+        return false;
+    }
+    let low = reason.to_lowercase();
+    if !low.contains("забанен") && !low.contains("banned") {
+        return false;
+    }
+    if low.contains("вы забанены") || low.contains("вы были кикнуты") || reason.contains("ВЫ ЗАБАНЕНЫ") {
+        return false;
+    }
+    reason.contains("[♨]") || reason.contains('♨')
+}
+
+fn is_our_ban_reason(reason: Option<&str>) -> bool {
+    let Some(reason) = reason else {
+        return false;
+    };
+    if reason.is_empty() || is_false_global_ban_broadcast(reason) {
+        return false;
+    }
+    let low = reason.to_lowercase();
+    low.contains("вы забанены")
+        || low.contains("вы были кикнуты")
+        || reason.contains("ВЫ ЗАБАНЕНЫ")
+        || low.contains("забанен")
+        || low.contains("banned")
+}
+
 fn bans_memory_path(bots_path: &Path) -> PathBuf {
     bots_path
         .parent()
@@ -1276,6 +1306,10 @@ fn prune_remembered_bans(
 ) -> HashMap<String, Value> {
     let before = map.len();
     map.retain(|nick, entry| {
+        let reason = entry.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+        if is_false_global_ban_broadcast(reason) {
+            return false;
+        }
         current.contains(nick) || ban_anarchy(entry) != Some(my_anarchy)
     });
     if map.len() != before {
@@ -1749,29 +1783,41 @@ async fn handle_worker_line(
                 is_treasurer,
             );
             if msg.name == "banned" {
-                let (memory_path, banned_at, reason, ban_anarchy) = {
-                    let mut g = state.lock().await;
-                    let path = bans_memory_path(&g.bots_path);
-                    if let Some(rt) = g.bots.get_mut(username) {
-                        rt.banned = true;
-                        rt.manual_stop = true;
-                        rt.banned_at = Some(chrono_like_now());
-                        rt.banned_reason = msg.reason.clone();
-                        (path, rt.banned_at.clone(), rt.banned_reason.clone(), rt.cfg.anarchy as u32)
-                    } else {
-                        (path, None, None, 0)
+                if !is_our_ban_reason(msg.reason.as_deref()) {
+                    warn!(
+                        "{username}: ложный бан (глобалка чата), игнор: {}",
+                        msg.reason.as_deref().unwrap_or("?")
+                    );
+                } else {
+                    let (memory_path, banned_at, reason, ban_anarchy) = {
+                        let mut g = state.lock().await;
+                        let path = bans_memory_path(&g.bots_path);
+                        if let Some(rt) = g.bots.get_mut(username) {
+                            rt.banned = true;
+                            rt.manual_stop = true;
+                            rt.banned_at = Some(chrono_like_now());
+                            rt.banned_reason = msg.reason.clone();
+                            (
+                                path,
+                                rt.banned_at.clone(),
+                                rt.banned_reason.clone(),
+                                rt.cfg.anarchy as u32,
+                            )
+                        } else {
+                            (path, None, None, 0)
+                        }
+                    };
+                    if let Some(root) = memory_path.parent().and_then(|b| b.parent()) {
+                        mynick::record_ban(root);
                     }
-                };
-                if let Some(root) = memory_path.parent().and_then(|b| b.parent()) {
-                    mynick::record_ban(root);
+                    remember_ban(
+                        &memory_path,
+                        username,
+                        ban_anarchy,
+                        reason.as_deref().or(msg.reason.as_deref()),
+                        banned_at.as_deref(),
+                    );
                 }
-                remember_ban(
-                    &memory_path,
-                    username,
-                    ban_anarchy,
-                    reason.as_deref().or(msg.reason.as_deref()),
-                    banned_at.as_deref(),
-                );
             }
             let _ = push_presence(state, go_tx).await;
             let _ = send_fleet(state, go_tx).await;
