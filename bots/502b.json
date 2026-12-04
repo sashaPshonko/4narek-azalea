@@ -7,7 +7,7 @@
     "item": "netherite",
     "goType": "netherite-1.21",
     "clanBalanceLimit": 10,
-    "proxy": "socks5://uhhVBw:NyXZRR@170.83.236.254:8000"
+    "proxy": "socks5://XbWGrE:sr8EUt@170.83.239.21:8000"
   },
   {
     "username": "muxondave",
@@ -17,7 +17,7 @@
     "item": "netherite",
     "goType": "netherite-1.21",
     "clanBalanceLimit": 10,
-    "proxy": "socks5://ojPUsh:m0Fryv@170.83.236.233:8000"
+    "proxy": "socks5://XbWGrE:sr8EUt@170.83.239.189:8000"
   },
   {
     "username": "zyphoruni",
@@ -27,6 +27,6 @@
     "item": "netherite",
     "goType": "netherite-1.21",
     "clanBalanceLimit": 10,
-    "proxy": "socks5://Fj03fj:Qbrcn8@170.83.238.180:8000"
+    "proxy": "socks5://XbWGrE:sr8EUt@170.83.236.225:8000"
   }
 ]

@@ -3,11 +3,14 @@
 # Использование: ./start-farm.sh            — все анархии
 #                ./start-farm.sh 502 507    — только перечисленные
 cd "$(dirname "$0")" || exit 1
+cwd_of() {
+  if [ -d /proc ]; then readlink "/proc/$1/cwd"; else lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'; fi
+}
 ANS=("$@"); [ ${#ANS[@]} -eq 0 ] && ANS=(502 503 504 506 507 508 509 510)
 GAP="${GAP:-90}"
 for a in "${ANS[@]}"; do
   # в этой папке (а не Spooky из spooky/ с той же командой)
-  RUN=0; for p in $(pgrep -f "orch502 $a\$"); do [ "$(readlink /proc/$p/cwd)" = "$PWD" ] && RUN=1; done
+  RUN=0; for p in $(pgrep -f "orch502 $a\$"); do [ "$(cwd_of "$p")" = "$PWD" ] && RUN=1; done
   if [ $RUN = 1 ]; then echo "$a уже запущен"; continue; fi
   # без прокси не запускаем: бот пошёл бы напрямую с IP сервера (510 ждёт прокси)
   if grep -q '"proxy": ""' "bots/${a}b.json" 2>/dev/null; then echo "$a: у бота нет прокси — пропуск"; continue; fi

@@ -14,5 +14,23 @@ if [ -z "$FORCE" ] && [ -f desk.json ]; then
     fi
   fi
 fi
-if [ $# -eq 0 ]; then pkill -f "target/release/orch502" ; pkill -f "target/release/bot502"; else for a in "$@"; do pkill -f "orch502 $a\$"; done; fi
+kill_tree() {
+  local pid=$1
+  for c in $(pgrep -P "$pid" 2>/dev/null); do kill_tree "$c"; done
+  kill -TERM "$pid" 2>/dev/null
+}
+
+PIDS=()
+if [ $# -eq 0 ]; then
+  for pat in "target/release/orch502" "target/release/bot502"; do
+    while IFS= read -r p; do [ -n "$p" ] && PIDS+=("$p"); done < <(pgrep -f "$pat" 2>/dev/null)
+  done
+else
+  for a in "$@"; do
+    while IFS= read -r p; do [ -n "$p" ] && PIDS+=("$p"); done < <(pgrep -f "target/release/orch502 $a\$" 2>/dev/null)
+  done
+fi
+# Убиваем дерево целиком: orch → bot502 → supervisor → headlessmc → java,
+# иначе воркеры остаются сиротами и держат коннект к серверу.
+for p in "${PIDS[@]}"; do kill_tree "$p"; done
 echo done
