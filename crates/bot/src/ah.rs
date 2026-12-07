@@ -37,14 +37,11 @@ const SLOT_RELOAD_MAIN: usize = 50;
 
 // подтверждение покупки — как slotGlass в 4narek-old
 const SLOT_GLASS: usize = 0;
-/// Интервал продажи по времени, с. Env `SELL_INTERVAL_SEC` (например 40) включает ещё и продажу по таймеру из цикла просмотра АХ,
-/// а не только при заходе в хранилище; без переменной интервал 55 с и поведение прежнее.
 fn sell_interval_secs() -> u64 {
-    static V: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("SELL_INTERVAL_SEC").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(55))
+    delay::sell_interval_sec()
 }
 fn sell_timer_mode() -> bool {
-    std::env::var("SELL_INTERVAL_SEC").is_ok()
+    delay::sell_timer_mode()
 }
 const SELL_RETRY_DELAY: Duration = Duration::from_secs(5);
 

@@ -914,22 +914,13 @@ fn tab_snapshot(state: &Arc<Mutex<BotState>>) -> std::collections::HashSet<Strin
 fn is_live_online(bot: &Client, nick: &str) -> bool {
     bot.player_uuid_by_username(nick).is_some()
 }
-/// Пауза перед `/ah sell`: env `SELL_PRE_DELAY_MS` = `50000-60000` (или одно число). Нет переменной — без паузы.
-/// Всё время ожидания бот делает жесты мышью (антиафк) каждые 6–13 с — только если задан `FORCE_AFK`.
+/// Пауза перед `/ah sell` из `delay.json` / env `SELL_PRE_DELAY_MS`. Нет настройки — без паузы.
+/// Во время ожидания жесты мыши каждые 6–13 с, если `FORCE_AFK` или пауза настроена в delay.json.
 async fn pre_sell_pause(bot: &Client) {
-    let Ok(v) = std::env::var("SELL_PRE_DELAY_MS") else { return };
-    let (lo, hi) = match v.split_once('-') {
-        Some((a, b)) => (a.trim().parse::<u64>().unwrap_or(0), b.trim().parse::<u64>().unwrap_or(0)),
-        None => {
-            let n = v.trim().parse::<u64>().unwrap_or(0);
-            (n, n)
-        }
-    };
-    if hi == 0 {
+    let Some(total) = delay::sell_pre_delay_ms() else {
         return;
-    }
-    let force_afk = std::env::var("FORCE_AFK").is_ok();
-    let total = lo + rand::random::<u64>() % (hi.max(lo) - lo + 1);
+    };
+    let force_afk = delay::force_afk_on_sell();
     // ожидание не стоит на месте: каждые 6–13 с жест мышью (антиафк), в том числе в самом начале и под конец
     let t0 = std::time::Instant::now();
     let total_d = Duration::from_millis(total);
@@ -958,29 +949,12 @@ fn mark_ah_sell() {
     }
 }
 
-/// Env `SELL_MIN_GAP_SEC` (например `10-15`): `/ah sell` не чаще, чем раз в столько секунд (случайно из диапазона). Перед ожиданием бот делает
-/// принудительный жест мышью (антиафк) независимо от сообщения сервера, если задан `FORCE_AFK`.
+/// `/ah sell` не чаще интервала из env / `delay.json` `SELL_MIN_GAP_SEC`.
 async fn gate_ah_sell(bot: &Client) {
-    // `10-15` (или одно число): на каждую команду берётся своё значение из диапазона
-    let gap: u64 = {
-        let v = std::env::var("SELL_MIN_GAP_SEC").unwrap_or_default();
-        let (lo, hi) = match v.split_once('-') {
-            Some((a, b)) => (a.trim().parse::<u64>().unwrap_or(0), b.trim().parse::<u64>().unwrap_or(0)),
-            None => {
-                let n = v.trim().parse::<u64>().unwrap_or(0);
-                (n, n)
-            }
-        };
-        if hi == 0 {
-            0
-        } else {
-            lo + rand::random::<u64>() % (hi.max(lo) - lo + 1)
-        }
-    };
-    if gap == 0 {
+    let Some(gap) = delay::sell_min_gap_sec() else {
         return;
-    }
-    if std::env::var("FORCE_AFK").is_ok() {
+    };
+    if delay::force_afk_on_sell() {
         afk::un_afk(bot).await;
     }
     let last = LAST_AH_SELL.lock().ok().and_then(|g| *g);

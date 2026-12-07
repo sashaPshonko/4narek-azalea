@@ -39,51 +39,71 @@ pub const AH_BUY_DELAY_MIN_MS: u32 = 2000;
 /// Нижняя граница для темпа из AH_BUY_TEMPO: окно выбора Go (1 с) + запас на дорогу бот↔Go.
 pub const AH_BUY_DELAY_FLOOR_MS: u32 = 1200;
 
+fn tempo_from_json() -> Option<AhTempoProfile> {
+    let arr = timing().get("AH_BUY_TEMPO")?.as_array()?;
+    let v: Vec<u32> = arr
+        .iter()
+        .filter_map(|x| x.as_u64().and_then(|n| u32::try_from(n).ok()))
+        .collect();
+    tempo_profile_from_vec(&v, "delay.json AH_BUY_TEMPO")
+}
+
 /// Темп покупки из окружения (эксперимент на одной анархии, ставится при запуске её оркестратора):
-/// `AH_BUY_TEMPO="row1_min,row1_max,row2_min,row2_max"` в мс. Без переменной — обычный темп.
+/// `AH_BUY_TEMPO="row1_min,row1_max,row2_min,row2_max"` в мс. Без переменной — delay.json, иначе встроенный обычный темп.
 fn tempo_from_env() -> Option<AhTempoProfile> {
     let raw = std::env::var("AH_BUY_TEMPO").ok()?;
     let v: Vec<u32> = raw.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-    let ok = (v.len() == 4 || v.len() == 8 || v.len() == 10) && v[0] >= AH_BUY_DELAY_FLOOR_MS && v[0] <= v[1] && v[2] <= v[3] && v[2] >= v[0];
+    tempo_profile_from_vec(&v, &format!("AH_BUY_TEMPO={raw:?}"))
+}
+
+fn tempo_profile_from_vec(v: &[u32], src: &str) -> Option<AhTempoProfile> {
+    let ok = (v.len() == 4 || v.len() == 8 || v.len() == 10)
+        && v[0] >= AH_BUY_DELAY_FLOOR_MS
+        && v[0] <= v[1]
+        && v[2] <= v[3]
+        && v[2] >= v[0];
     if !ok {
-        tracing::warn!("AH_BUY_TEMPO={raw:?} не принят (нужно 4 числа, row1_min >= {AH_BUY_DELAY_FLOOR_MS}) — обычный темп");
+        tracing::warn!(
+            "{src} не принят (нужно 4/8/10 чисел, row1_min >= {AH_BUY_DELAY_FLOOR_MS})"
+        );
         return None;
     }
-    // 8 чисел: ещё строки 3 и 4 (слоты 18–26, 27–35), 10 чисел: и 5-я (36–44); при 4 числах они берут диапазон 2-й строки
     let (r3, r4, r5) = match v.len() {
         10 => ((v[4], v[5]), (v[6], v[7]), (v[8], v[9])),
         8 => ((v[4], v[5]), (v[6], v[7]), (v[6], v[7])),
         _ => ((v[2], v[3]), (v[2], v[3]), (v[2], v[3])),
     };
     Some(AhTempoProfile {
-        row1_min: v[0], row1_max: v[1], row2_min: v[2], row2_max: v[3],
-        row3_min: r3.0, row3_max: r3.1, row4_min: r4.0, row4_max: r4.1, row5_min: r5.0, row5_max: r5.1,
+        row1_min: v[0],
+        row1_max: v[1],
+        row2_min: v[2],
+        row2_max: v[3],
+        row3_min: r3.0,
+        row3_max: r3.1,
+        row4_min: r4.0,
+        row4_max: r4.1,
+        row5_min: r5.0,
+        row5_max: r5.1,
     })
 }
 
 pub fn init_bot_delay_profile(_username: &str) {
-    match tempo_from_env() {
-        Some(p) => {
-            tracing::info!("темп покупки из AH_BUY_TEMPO: {p:?}");
-            let _ = AH_TEMPO.set(p);
-        }
-        // обычный темп; раньше был 2000–2400 / 2400–3000 + добавок 0–600 — тот же размах без второго рандома
-        None => {
-            let _ = AH_TEMPO.set(AhTempoProfile {
-                row1_min: AH_BUY_DELAY_MIN_MS,
-                row1_max: 3000,
-                row2_min: 2400,
-                row2_max: 3600,
-                // чем ниже строка, тем дольше ждём перед покупкой (строки 3–5 нужны при AH_BUY_ROWS>2)
-                row3_min: 3200,
-                row3_max: 4400,
-                row4_min: 4000,
-                row4_max: 5200,
-                row5_min: 4800,
-                row5_max: 6000,
-            });
-        }
-    }
+    let tempo = tempo_from_env()
+        .or_else(tempo_from_json)
+        .unwrap_or(AhTempoProfile {
+            row1_min: 3000,
+            row1_max: 4000,
+            row2_min: 3200,
+            row2_max: 4400,
+            row3_min: 3400,
+            row3_max: 4600,
+            row4_min: 3600,
+            row4_max: 4800,
+            row5_min: 3800,
+            row5_max: 5000,
+        });
+    tracing::info!("темп покупки АХ: {tempo:?}");
+    let _ = AH_TEMPO.set(tempo);
 }
 
 /// Самая короткая задержка клика у этого бота (мс).
@@ -217,10 +237,100 @@ pub const SELL_SLOT_MAX_ATTEMPTS: u32 = 3;
 pub fn ah_buy_rows() -> usize {
     static ROWS: OnceLock<usize> = OnceLock::new();
     *ROWS.get_or_init(|| {
-        std::env::var("AH_BUY_ROWS")
-            .ok()
-            .and_then(|s| s.trim().parse::<usize>().ok())
+        if let Ok(s) = std::env::var("AH_BUY_ROWS") {
+            if let Ok(n) = s.trim().parse::<usize>() {
+                if (1..=5).contains(&n) {
+                    return n;
+                }
+            }
+        }
+        timing()
+            .get("AH_BUY_ROWS")
+            .and_then(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()))
             .filter(|n| (1..=5).contains(n))
-            .unwrap_or(2)
+            .unwrap_or(1)
     })
+}
+
+fn json_range_u64(key: &str) -> Option<(u64, u64)> {
+    let range = timing().get(key)?;
+    let min = range
+        .get("min")
+        .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|i| i.max(0) as u64)))?;
+    let max = range
+        .get("max")
+        .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|i| i.max(0) as u64)))
+        .unwrap_or(min);
+    Some((min, max.max(min)))
+}
+
+fn env_range(env_key: &str) -> Option<(u64, u64)> {
+    let v = std::env::var(env_key).ok()?;
+    let (lo, hi) = match v.split_once('-') {
+        Some((a, b)) => (a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?),
+        None => {
+            let n = v.trim().parse::<u64>().ok()?;
+            (n, n)
+        }
+    };
+    if hi == 0 {
+        None
+    } else {
+        Some((lo, hi.max(lo)))
+    }
+}
+
+/// Случайное значение из диапазона `lo..=hi`.
+pub fn sample_range(lo: u64, hi: u64) -> u64 {
+    if hi <= lo {
+        lo
+    } else {
+        lo + rand::thread_rng().gen_range(0..=(hi - lo))
+    }
+}
+
+/// Пауза перед `/ah sell` (мс). Env `SELL_PRE_DELAY_MS`, иначе `delay.json` `SELL_PRE_DELAY_MS`; ноль — без паузы.
+pub fn sell_pre_delay_ms() -> Option<u64> {
+    let (lo, hi) = env_range("SELL_PRE_DELAY_MS").or_else(|| json_range_u64("SELL_PRE_DELAY_MS"))?;
+    Some(sample_range(lo, hi))
+}
+
+/// Минимальный интервал между `/ah sell` (с). Env `SELL_MIN_GAP_SEC`, иначе `delay.json`.
+pub fn sell_min_gap_sec() -> Option<u64> {
+    let (lo, hi) = env_range("SELL_MIN_GAP_SEC").or_else(|| json_range_u64("SELL_MIN_GAP_SEC"))?;
+    Some(sample_range(lo, hi))
+}
+
+/// Как часто можно запускать продажу из цикла АХ (с). Env `SELL_INTERVAL_SEC`, иначе `delay.json`, иначе 55.
+pub fn sell_interval_sec() -> u64 {
+    static V: OnceLock<u64> = OnceLock::new();
+    *V.get_or_init(|| {
+        if let Ok(v) = std::env::var("SELL_INTERVAL_SEC") {
+            if let Ok(n) = v.trim().parse::<u64>() {
+                if n > 0 {
+                    return n;
+                }
+            }
+        }
+        timing()
+            .get("SELL_INTERVAL_SEC")
+            .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|i| i.max(0) as u64)))
+            .filter(|&n| n > 0)
+            .unwrap_or(55)
+    })
+}
+
+/// Продажа по таймеру из цикла АХ — только если явно задано env `SELL_INTERVAL_SEC`
+/// (в `start-farm.sh` для боевых орков). Само число интервала может браться из `delay.json`.
+pub fn sell_timer_mode() -> bool {
+    std::env::var("SELL_INTERVAL_SEC").is_ok()
+}
+
+/// Жесты антиафк при долгой паузе перед продажей: env `FORCE_AFK` или настроена пауза перед `/ah sell`.
+pub fn force_afk_on_sell() -> bool {
+    std::env::var("FORCE_AFK").is_ok() || sell_pre_delay_configured()
+}
+
+fn sell_pre_delay_configured() -> bool {
+    env_range("SELL_PRE_DELAY_MS").is_some() || json_range_u64("SELL_PRE_DELAY_MS").is_some()
 }
