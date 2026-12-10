@@ -93,9 +93,13 @@ use tracing::{info, warn};
 /// KEEP_SUM — оставляем себе как farm-бот.
 pub const KEEP_SUM_BASE: f64 = 15_000_000.0;
 pub fn keep_sum() -> f64 { ipc::balance::k(KEEP_SUM_BASE) }
-/// При `bal > KEEP_SUM + EXCESS_THRESHOLD` (= 50кк) farm-бот шлёт излишек (bal − KEEP_SUM) казначею.
-pub const EXCESS_THRESHOLD_BASE: f64 = 35_000_000.0;
+/// При `bal > KEEP_SUM + EXCESS_THRESHOLD` (= 100кк) farm-бот шлёт излишек (bal − KEEP_SUM) казначею.
+pub const EXCESS_THRESHOLD_BASE: f64 = 85_000_000.0;
 pub fn excess_threshold() -> f64 { ipc::balance::k(EXCESS_THRESHOLD_BASE) }
+/// Минимальный интервал между переводами излишка казначею (1 час).
+const EXCESS_PAY_COOLDOWN: Duration = Duration::from_secs(60 * 60);
+static LAST_EXCESS_PAY: std::sync::OnceLock<parking_lot::Mutex<Option<std::time::Instant>>> =
+    std::sync::OnceLock::new();
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -1228,6 +1232,24 @@ pub fn on_balance(bot: &Client, bal: f64) {
         if bal > keep_sum() + excess_threshold() {
             let excess = (bal - keep_sum()).floor();
             if excess > 0.0 {
+                let cooldown_ok = {
+                    let lock = LAST_EXCESS_PAY.get_or_init(|| parking_lot::Mutex::new(None));
+                    let mut last = lock.lock();
+                    if let Some(t) = *last {
+                        if t.elapsed() < EXCESS_PAY_COOLDOWN {
+                            false
+                        } else {
+                            *last = Some(std::time::Instant::now());
+                            true
+                        }
+                    } else {
+                        *last = Some(std::time::Instant::now());
+                        true
+                    }
+                };
+                if !cooldown_ok {
+                    return;
+                }
                 let treasurer_nick = g.state.lock().treasurer_nick.clone();
                 if let Some(treasurer) = treasurer_nick {
                     let amount = excess as i64;

@@ -76,6 +76,10 @@ const BALANCE_UNKNOWN: f64 = -1.0;
 /// Минимальный остаток, чтобы отправить myNick. Меньше — копим на казначее
 /// до следующего `sell_pass` (не палимся мелкими `/pay`).
 const MY_NICK_MIN_PAY: f64 = 500_000.0;
+/// Минимальный интервал между раздачами валюты казначеем (1 час).
+const DISTRIBUTE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+static LAST_DISTRIBUTE: std::sync::OnceLock<parking_lot::Mutex<Option<std::time::Instant>>> =
+    std::sync::OnceLock::new();
 
 pub async fn sell_pass(bot: &Client, boot: &BotBoot, state: &Arc<Mutex<BotState>>) -> SellOutcome {
     {
@@ -456,6 +460,22 @@ async fn distribute_treasurer(
     if available < MIN_PAY_AMOUNT {
         tracing::debug!("казначей distribute → available < MIN_PAY_AMOUNT");
         return 0;
+    }
+
+    {
+        let lock = LAST_DISTRIBUTE.get_or_init(|| parking_lot::Mutex::new(None));
+        let mut last = lock.lock();
+        if let Some(t) = *last {
+            if t.elapsed() < DISTRIBUTE_COOLDOWN {
+                tracing::debug!(
+                    "казначей distribute → cooldown ({}s < {}s)",
+                    t.elapsed().as_secs(),
+                    DISTRIBUTE_COOLDOWN.as_secs()
+                );
+                return 0;
+            }
+        }
+        *last = Some(std::time::Instant::now());
     }
 
     // needs: кто < MIN_BOT_BALANCE — им shortfall до KEEP_SUM.
